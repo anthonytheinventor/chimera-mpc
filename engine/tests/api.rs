@@ -1605,3 +1605,68 @@ fn freeing_the_engine_waits_for_its_worker() {
         assert!(ms < 3000.0, "cm_free waited {ms:.0} ms for the worker");
     }
 }
+
+impl Rig {
+    fn wait_for_hq(&mut self, secs: usize) -> bool {
+        for _ in 0..secs * 40 {
+            self.render(0.025);
+            if cm_hq_ready(self.h) == 1 {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        false
+    }
+}
+
+/// HQ: the worker builds every voice again at plain 2x and they take over together. A held note
+/// keeps sounding across the switch (on and back off), with a preset body and with a Blend, and
+/// the HQ voice is a different sound (no 1x tone filters).
+#[test]
+fn hq_switches_every_voice_and_keeps_the_note_sounding() {
+    for body in [0.0f32, 3.0] {
+        let mut r = Rig::new();
+        r.set(p::MODE, 1.0);
+        r.set(p::BODY, body);
+        r.set(p::BODY_FEMALE, 0.5);
+        if body == 3.0 {
+            assert!(r.wait_for_body(10), "the blend never arrived");
+        }
+        r.wait_for_lyrics();
+        assert_eq!(cm_hq_ready(r.h), 1, "HQ off: ready from the start");
+        cm_note_on(r.h, 57, 100);
+        r.render(0.6);
+        r.out.clear();
+        r.render(0.3);
+        let std_out = r.out.clone();
+        cm_set_hq(r.h, 1);
+        assert!(r.wait_for_hq(10), "body {body}: the HQ voices never arrived");
+        r.out.clear();
+        r.render(0.3);
+        let hq_out = r.out.clone();
+        let (a, b) = (rms(&std_out), rms(&hq_out));
+        let diff = rms(&std_out.iter().zip(&hq_out).map(|(x, y)| x - y).collect::<Vec<_>>());
+        eprintln!("body {body}: held note standard {a:.4}, HQ {b:.4}, difference {diff:.4}");
+        assert!(b > 0.02, "body {body}: the held note went quiet when HQ took over ({b:.4})");
+        assert!(diff > 0.001, "body {body}: HQ sounds the same as standard");
+        // a body change while HQ: the parked presets are HQ too
+        if body == 0.0 {
+            r.set(p::BODY, 1.0);
+            r.render(0.2);
+            assert_eq!(cm_body_ready(r.h), 1);
+            r.set(p::BODY, 0.0);
+            r.render(0.2);
+        }
+        cm_set_hq(r.h, 0);
+        assert!(r.wait_for_hq(10), "body {body}: the standard voices never came back");
+        r.out.clear();
+        r.render(0.3);
+        assert!(rms(&r.out) > 0.02, "body {body}: the held note went quiet when HQ went off");
+        cm_note_off(r.h, 57);
+        r.render(0.6);
+        r.out.clear();
+        r.render(0.3);
+        assert!(rms(&r.out) < b * 0.2, "body {body}: the note did not end at its release");
+        assert_eq!(cm_failed(r.h), 0);
+    }
+}

@@ -106,6 +106,10 @@ double cm_beat_latency(void);
 void cm_text_cursor(ChimeraMpc* engine, int from_end);
 // Custom's table of the pads' notes (16 values, Pad Map 1-16). The audio thread, once a block.
 void cm_pad_map(ChimeraMpc* engine, const int* map16);
+// HQ: 1 for the voices at plain 2x (built by the engine's thread; they take over when ready). Once a block.
+void cm_set_hq(ChimeraMpc* engine, int on);
+// 1 when the voices are at the quality cm_set_hq asks for.
+int cm_hq_ready(const ChimeraMpc* engine);
 // Learn All's progress: out[0] the next pad to hit (0..15), 16 when done, -1 when not learning;
 // out[2..18] the notes learned. The audio thread.
 void cm_pad_learn(ChimeraMpc* engine, int* out18);

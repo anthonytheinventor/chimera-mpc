@@ -59,6 +59,8 @@ pub struct Request {
     pub ipa: bool,
     /// the Blend mix wanted (None: no blended body)
     pub blend: Option<(f32, f32)>,
+    /// HQ: the voices at plain 2x (see `mpc_voice`)
+    pub hq: bool,
 }
 
 /// Something the audio thread no longer needs; this thread frees it.
@@ -75,7 +77,17 @@ pub struct Outbox {
     /// the lyrics and their syllables' texts, handed over together
     pub lyrics: Option<(Lyrics, SylTexts)>,
     pub speech: Option<Speech>,
-    /// a voice built for this Blend mix
+    /// a voice built for this Blend mix, and whether it is an HQ one
+    pub blend: Option<((f32, f32), bool, Box<HumanVoice>)>,
+    /// HQ switched: every voice again at the new quality, handed over together (the three preset
+    /// bodies, and the Blend mix asked for, if any)
+    pub voices: Option<Voices>,
+}
+
+/// The voices of one quality (HQ or not).
+pub struct Voices {
+    pub hq: bool,
+    pub presets: [Option<Box<HumanVoice>>; 3],
     pub blend: Option<((f32, f32), Box<HumanVoice>)>,
 }
 
@@ -302,6 +314,8 @@ fn run(hub: &Hub, fs: f64, content: Option<&str>, texts: &Texts) {
     let mut speech_text = speech_lines(&speech_text);
     let mut built_speech: Option<(f32, bool)> = None;
     let mut built_blend: Option<(f32, f32)> = None;
+    // the engine starts with its voices at 1x (HQ off)
+    let mut built_hq = false;
     let mut typed_at: [Option<Instant>; 2] = [None, None];
     while !hub.quit.load(Ordering::Relaxed) {
         // typing: plan a target again once its texts have stopped changing for a moment
@@ -346,6 +360,25 @@ fn run(hub: &Hub, fs: f64, content: Option<&str>, texts: &Texts) {
                     o.speech = Some(s);
                 }
             }
+            // HQ switched: all the voices again, at the new quality
+            if r.hq != built_hq {
+                let mut presets: [Option<Box<HumanVoice>>; 3] = [None, None, None];
+                for (b, slot) in presets.iter_mut().enumerate() {
+                    if quitting() {
+                        return;
+                    }
+                    *slot = Some(mpc_voice(fs, BODIES[b], r.hq));
+                }
+                if quitting() {
+                    return;
+                }
+                let blend = r.blend.map(|mix| (mix, mpc_voice(fs, BodyMix::new(mix.0 as f64, mix.1 as f64), r.hq)));
+                built_hq = r.hq;
+                built_blend = r.blend;
+                // an unclaimed older set is replaced, and freed here (outside the lock)
+                let old = hub.out.lock().ok().and_then(|mut o| o.voices.replace(Voices { hq: r.hq, presets, blend }));
+                drop(old);
+            }
             // no Blend wanted: the one built is gone (the audio thread trashes it when a preset
             // takes over), so the same mix asked for again is built again
             if r.blend.is_none() {
@@ -355,10 +388,10 @@ fn run(hub: &Hub, fs: f64, content: Option<&str>, texts: &Texts) {
                 && built_blend != Some(mix)
                 && !quitting()
             {
-                let v = mpc_voice(fs, BodyMix::new(mix.0 as f64, mix.1 as f64));
+                let v = mpc_voice(fs, BodyMix::new(mix.0 as f64, mix.1 as f64), r.hq);
                 built_blend = Some(mix);
                 if let Ok(mut o) = hub.out.lock() {
-                    o.blend = Some((mix, v));
+                    o.blend = Some((mix, r.hq, v));
                 }
             }
         }

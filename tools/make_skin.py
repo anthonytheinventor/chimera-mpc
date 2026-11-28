@@ -189,7 +189,7 @@ PAGES = [
     {"name": "WORDS", "fn": 4, "sub": 0, "left": "words", "main": ("SPEAK", "Speak"), "caption": "SAYS THE NEXT LINE"},
     {"name": "BODY", "fn": 5, "sub": 0, "right": "face", "sub_word": "MIDSAGITTAL", "credit": True, "body_chips": True,
      "groups": [("BODY", ["Body", "Female", "Child", "Gain"]), ("SETUP", ["MPE", "Restart", "Whisper", "Breathe"]),
-                ("", [None, None, None, None]), ("", [None, None, None, None])]},
+                ("QUALITY", ["HQ", None, None, None]), ("", [None, None, None, None])]},
 ]
 WORDS_ROW = ["Type Into", "Type Slot", "Speech Rate", "Start Line"]
 BIPOLAR = {"Larynx", "Tongue Root"}

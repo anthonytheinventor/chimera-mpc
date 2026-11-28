@@ -39,7 +39,7 @@ use std::ffi::{CStr, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use texts::{TextBank, Texts};
-use worker::{Hub, Lyrics, Request, Speech, SylTexts, TRASH_ROOM, Trash};
+use worker::{Hub, Lyrics, Request, Speech, SylTexts, TRASH_ROOM, Trash, Voices};
 
 /// The plugin's parameters, in the plugin's order (`src/CHIMERAMPC.cpp` declares the same list).
 /// Values arrive in plain units.
@@ -205,7 +205,8 @@ const HUM_TAG: f64 = -1.0;
 const HUM_LEN: f64 = 3600.0;
 const BEAT_HIT_LEN: f64 = 0.18;
 
-/// The output tone of a voice at 1x, by mode (nothing when oversampled). Geometry every 4 samples
+/// The output tone of a voice at 1x, by mode (nothing when oversampled: HQ, or a rate below 40 kHz,
+/// keeps CHIMERA's own output filters). Geometry every 4 samples
 /// steps the airway's coefficients at fs/4, which the jet's flow turns into a tone there (a
 /// "chirp") at consonant onsets, releases and closures: both tones keep a notch on it.
 /// - Sing, Play and Speak (beat-lab air study, fitted to CHIMERA's desktop plugin, 2x): the 1x
@@ -240,8 +241,11 @@ pub(crate) fn set_tone(v: &mut HumanVoice, fs: f64, beatbox: bool) {
 /// A voice with the MPC settings: 1x at 44.1 and 48 kHz, lean trachea and nose sections,
 /// the geometry every 4 control steps and every 4 samples, no second geometry pass after a
 /// contact correction, the cheaper arithmetic and the single-precision (NEON) airway.
-pub(crate) fn mpc_voice(fs: f64, body: BodyMix) -> Box<HumanVoice> {
-    let os = if fs >= 40000.0 { 1 } else { oversample_for(fs) };
+/// HQ: plain 2x at 44.1 and 48 kHz, as CHIMERA's desktop plugin runs, with none of the 1x tone
+/// filters or fixes (set_tone, fix C); the other settings stay (at 2x they come within 0.3 dB of
+/// the desktop's sound in the beat-lab air study). About twice the CPU.
+pub(crate) fn mpc_voice(fs: f64, body: BodyMix, hq: bool) -> Box<HumanVoice> {
+    let os = if fs >= 40000.0 { if hq { 2 } else { 1 } } else { oversample_for(fs) };
     let mut v = Box::new(HumanVoice::with_sections(fs, body.body(), os, 2.0, 1.4));
     v.set_anat_every(4);
     v.set_geo_every(4);
@@ -437,6 +441,10 @@ pub struct ChimeraMpc {
     gain_now: f64,
     /// the request last sent to the worker
     sent: Option<Request>,
+    /// the voices' quality (all of them: the playing one and the parked presets), and the HQ
+    /// switch (cm_set_hq): the worker builds them all again when the two differ
+    hq: bool,
+    hq_wanted: bool,
     params: [f32; p::COUNT],
     /// the parameters as last applied (NaN: never)
     applied: [f32; p::COUNT],
@@ -490,7 +498,7 @@ pub struct ChimeraMpc {
 impl ChimeraMpc {
     fn new(fs: f64, content: Option<String>, texts: Texts) -> ChimeraMpc {
         let mut engine = Engine::new(fs);
-        let mut male = mpc_voice(fs, BODIES[0]);
+        let mut male = mpc_voice(fs, BODIES[0], false);
         // the engine's own first voice (CHIMERA's default settings) is not used: freed here
         engine.install_voice(&mut male, BODIES[0]);
         drop(male);
@@ -501,7 +509,9 @@ impl ChimeraMpc {
             worker,
             engine,
             fs,
-            voices: [None, Some(mpc_voice(fs, BODIES[1])), Some(mpc_voice(fs, BODIES[2]))],
+            voices: [None, Some(mpc_voice(fs, BODIES[1], false)), Some(mpc_voice(fs, BODIES[2], false))],
+            hq: false,
+            hq_wanted: false,
             playing: Playing::Preset(0),
             pads: [pad_for(0), pad_for(1), pad_for(2)],
             singer: Singer::new(),
@@ -678,7 +688,11 @@ impl ChimeraMpc {
         let lyrics = o.lyrics.take();
         let speech = o.speech.take();
         let blend = o.blend.take();
+        let voices = o.voices.take();
         drop(o);
+        if let Some(v) = voices {
+            self.take_voices(v);
+        }
         if let Some((mut l, texts)) = lyrics {
             // the texts come with their syllables: the screen's NOW starts over
             let old = core::mem::replace(&mut self.syl_texts, texts);
@@ -712,11 +726,54 @@ impl ChimeraMpc {
             }
             self.speech_cursor = self.speech_cursor.min(self.lines_len().saturating_sub(1));
         }
-        if let Some((mix, v)) = blend {
-            if self.wanted_blend() == Some(mix) && self.playing != Playing::Blend(mix) {
+        if let Some((mix, hq, v)) = blend {
+            if hq == self.hq && self.wanted_blend() == Some(mix) && self.playing != Playing::Blend(mix) {
                 self.install(v, Playing::Blend(mix));
             } else {
                 self.trash(Trash::Voice(v));
+            }
+        }
+    }
+
+    /// HQ switched: the worker's voices at the new quality replace every voice at once. The
+    /// playing one changes over as at a body change (what is sounding carries on); a Blend that
+    /// has none in the set keeps playing until its own arrives.
+    fn take_voices(&mut self, v: Voices) {
+        let Voices { hq, mut presets, blend } = v;
+        self.hq = hq;
+        match (blend, self.playing) {
+            (Some((mix, b)), _) if self.wanted_blend() == Some(mix) => self.install(b, Playing::Blend(mix)),
+            (b, Playing::Preset(i)) => {
+                if let Some((_, b)) = b {
+                    self.trash(Trash::Voice(b));
+                }
+                if let Some(n) = presets[i].take() {
+                    self.install(n, Playing::Preset(i));
+                }
+            }
+            (b, Playing::Blend(_)) => {
+                if let Some((_, b)) = b {
+                    self.trash(Trash::Voice(b));
+                }
+            }
+        }
+        // the parked presets: the new ones take their places (the playing body's slot stays
+        // empty: install parked the outgoing voice there)
+        for (i, n) in presets.iter_mut().enumerate() {
+            let n = n.take();
+            let old = if self.playing == Playing::Preset(i) {
+                if let Some(n) = n {
+                    self.trash(Trash::Voice(n));
+                }
+                self.voices[i].take()
+            } else {
+                match n {
+                    Some(n) => self.voices[i].replace(n),
+                    None => None,
+                }
+            };
+            if let Some(old) = old {
+                self.trash(Trash::Voice(old));
             }
         }
     }
@@ -726,7 +783,7 @@ impl ChimeraMpc {
     }
 
     fn send_request(&mut self) {
-        let r = Request { speech_rate: self.params[p::SPEECH_RATE], ipa: self.params[p::IPA] >= 0.5, blend: self.wanted_blend() };
+        let r = Request { speech_rate: self.params[p::SPEECH_RATE], ipa: self.params[p::IPA] >= 0.5, blend: self.wanted_blend(), hq: self.hq_wanted };
         if self.sent == Some(r) {
             return;
         }
@@ -2111,6 +2168,20 @@ pub extern "C" fn cm_text_cursor(h: *mut ChimeraMpc, from_end: i32) {
 #[unsafe(no_mangle)]
 pub extern "C" fn cm_beat_latency() -> f64 {
     BEAT_LATENCY
+}
+
+/// The HQ switch (the plugin's HQ parameter): 1 for the voices at plain 2x. Once a block; the
+/// worker builds them, and they take over when ready (cm_hq_ready).
+#[unsafe(no_mangle)]
+pub extern "C" fn cm_set_hq(h: *mut ChimeraMpc, on: i32) {
+    guarded(h, |e| e.hq_wanted = on != 0);
+}
+
+/// 1 when the voices are at the quality the HQ switch asks for (they take a moment to build).
+#[unsafe(no_mangle)]
+pub extern "C" fn cm_hq_ready(h: *const ChimeraMpc) -> i32 {
+    // SAFETY: the plugin's handle, or null
+    unsafe { h.as_ref() }.map_or(0, |e| (e.hq == e.hq_wanted) as i32)
 }
 
 /// Custom's table: each pad's note (16 values, the plugin's Pad Map 1-16). Once a block.

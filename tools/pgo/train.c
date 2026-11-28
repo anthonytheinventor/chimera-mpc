@@ -32,6 +32,8 @@ void cm_pad_learn(ChimeraMpc* e, int* out18);
 void cm_text_cursor(ChimeraMpc* e, int from_end);
 void cm_pad_map(ChimeraMpc* e, const int* map16);
 int cm_failed(const ChimeraMpc* e);
+void cm_set_hq(ChimeraMpc* e, int on);
+int cm_hq_ready(const ChimeraMpc* e);
 
 enum { BODY = 11, BODY_FEMALE = 12, BODY_CHILD = 13, TONGUE_FWD = 24, TONGUE_UP = 25, JAW = 14, LIP_OPEN = 15,
        PROTRUDE = 16, ROUNDING = 17, ROOT = 18, LARYNX = 21, TIP_CURL = 19, VOWEL_FRONT = 28, VOWEL_OPEN = 29,
@@ -140,6 +142,17 @@ int main(int argc, char** argv)
     v[FOLLOW] = 1; v[PLAY_BEAT] = 0; transport = 1; run(3.0); transport = 0; run(0.3);
     v[PLAY_BEAT] = 0; v[MIC] = 1;
     cm_all_notes_off(e);
+    // HQ: the voices at plain 2x (Sing, Play, a beat), then back
+    cm_set_hq(e, 1);
+    block(); sleep(10); block();
+    if (!cm_hq_ready(e)) { fputs("HQ voices not ready", stderr); return 2; }
+    v[MODE] = 0; tune(melody, 6, 0.32, 0.08);
+    v[MODE] = 1; cm_note_on(e, 57, 100); run(1.0); cm_note_off(e, 57); run(0.3);
+    v[MODE] = 3; v[PLAY_BEAT] = 1; beat(0); run(1.6); v[PLAY_BEAT] = 0;
+    cm_all_notes_off(e);
+    cm_set_hq(e, 0);
+    block(); sleep(10); block();
+    if (!cm_hq_ready(e)) { fputs("standard voices not back", stderr); return 2; }
     // idle
     v[MODE] = 0; run(1.0);
 

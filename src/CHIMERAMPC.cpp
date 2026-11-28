@@ -138,6 +138,7 @@ enum ParamIndex
     kStepAccent16 = kStepAccent1 + 15,
     kPadMap1,                  // Beatbox: pad n's note for Pad 1 Note = Custom (Learn All fills them)
     kPadMap16 = kPadMap1 + 15,
+    kHq,                       // HQ: the voices at plain 2x, as CHIMERA's desktop plugin (about twice the CPU)
     kNumParams
 };
 
@@ -233,9 +234,9 @@ public:
         addParam(mpc::boolParam ("restart",      "Restart",     true));
         addParam(mpc::boolParam ("mpe",          "MPE",         false));
         addParam(mpc::choiceParam("lyrics_slot", "Lyrics",      {"1", "2", "3", "4", "5", "6", "7", "8"}, 0));
-        addParam(mpc::intParam  ("start_syl",    "Start Syl",   0, 255, 0));
+        addParam(mpc::intParam  ("start_syl",    "Start Syl",   0, 2047, 0));
         addParam(mpc::choiceParam("speech_slot", "Speech",      {"1", "2", "3", "4", "5", "6", "7", "8"}, 0));
-        addParam(mpc::intParam  ("start_line",   "Start Line",  0, 63, 0));
+        addParam(mpc::intParam  ("start_line",   "Start Line",  0, 2047, 0));
         addParam(mpc::floatParam("speech_rate",  "Speech Rate", 0.5f, 1.8f, 1.0f, "x", 2));
         addParam(mpc::boolParam ("ipa",          "IPA",         false));
         addParam(mpc::boolParam ("speak",        "Speak",       false));
@@ -349,6 +350,8 @@ public:
             m.automatable = false;
             addParam(m);
         }
+        // HQ (off by default): plain 2x oversampling instead of the 1x voice and its tone filters
+        addParam(mpc::boolParam("hq", "HQ", false));
         texts_ = cm_texts_new();
 
         // Built-in programs: voices only. Each sets parameters 0-13 (Gain, the voice source, the
@@ -521,6 +524,7 @@ public:
         int padMap[16];
         for (int i = 0; i < 16; ++i) padMap[i] = getInt(kPadMap1 + i);
         cm_pad_map(e, padMap);
+        cm_set_hq(e, get(kHq) >= 0.5f ? 1 : 0);
         const mpc::Transport& t = ctx.transport;
         cm_transport(e, t.playing ? 1 : 0, t.tempoValid ? 1 : 0, t.bpm, t.ppqValid ? 1 : 0, t.ppqPos, ctx.numFrames);
         // with Follow Host on, Tempo is the MPC's (stopped too, when it gives one): Play Beat runs at
