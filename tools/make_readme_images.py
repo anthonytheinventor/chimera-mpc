@@ -11,7 +11,7 @@ Reads   build/params.json, build/face.json   (as make_skin.py does)
 Writes  docs/images/banner.png      the head and the wordmark
         docs/images/hero.gif        the SING page singing lyrics line 1, 20 pictures a second
         docs/images/face.png        the head's moving layers, named
-        docs/images/<page>.png      the other nine pages (play, vowel, speak, sounds, beatbox, kit, notes, words, body)
+        docs/images/<page>.png      every page as a still (sing, play, vowel, speak, sounds, beatbox, kit, notes, words, body)
 
 The moving pictures are the engine's own: a small program (its source is at the end of this file)
 is built against engine/ in the temp folder, sings, speaks and plays a beat, and reads the face's
@@ -134,7 +134,9 @@ class Skin:
     def page(self, name, over=None, texts=None):
         k = [pg["name"] for pg in M.PAGES].index(name)
         self.pv.over = over or {}
-        self.pv.texts = texts or {}
+        # the Start knobs' labels as the plugin shows them at the start of slot 1 (its engine writes
+        # them at run time; params.json has only the number)
+        self.pv.texts = dict({"Start Syl": "1 Hel", "Start Line": "1 Hello."}, **(texts or {}))
         return self.pv.draw(self.pv.tabs[k]).convert("RGB")
 
 
@@ -278,6 +280,13 @@ def screens(skin, eng):
     mode = lambda k: skin.choice("Mode", k)   # noqa: E731
     rest = posture_row(skin.face, "rest")
     out = {}
+    # Sing mid-note: the loudest look of the hero's run, with its NOW and NEXT
+    sing, sung = rest, {"Now": "lo", "Next": "there"}
+    if eng:
+        rows = eng["sing"]["rows"]
+        sing = max(rows, key=lambda r: (r[5], r[0]))
+        sung = now_next(eng["sing"], rows.index(sing)) or sung
+    out["sing"] = skin.page("SING", dict(skin.face_over(sing), Mode=mode(0)), sung)
     # Play with Breathe on: the voice holds its vowel at the knobs' posture
     held = dict(skin.face_over(rest[:5] + [4] + rest[6:]), Mode=mode(1), Breathe=1.0)
     out["play"] = skin.page("PLAY", held)
