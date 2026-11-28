@@ -121,11 +121,31 @@ pub struct TextBank {
     pub edited: [[bool; SLOTS]; 2],
     /// moves at every change of a target's texts
     pub generation: [u64; 2],
+    /// the planned texts, for the Start Syl and Start Line knobs' labels (the worker writes them
+    /// as it plans; the plugin reads them on the host's thread, see `label`): each lyrics slot's
+    /// syllables as the screen shows them, and each speech slot's lines that say something
+    pub syllable_labels: Vec<Vec<String>>,
+    pub line_labels: Vec<Vec<String>>,
+    /// moves when those change
+    pub label_generation: u64,
     /// the text files have been read in
     pub filled: bool,
 }
 
 pub type Texts = Arc<Mutex<TextBank>>;
+
+/// Where a Start Syl or Start Line position (0..1 across the slot) lands among `n` syllables or
+/// lines: the first at 0, the last at 1.
+pub fn position_index(position: f32, n: usize) -> usize {
+    if n <= 1 {
+        return 0;
+    }
+    let x = if position.is_finite() { position.clamp(0.0, 1.0) as f64 } else { 0.0 };
+    ((x * (n - 1) as f64).round() as usize).min(n - 1)
+}
+
+/// The most characters of a syllable's or line's text a knob's label shows (then "…").
+const LABEL_CHARS: usize = 9;
 
 /// Where the preview's row starting at byte `s` ends: after its last space when more than
 /// ROW_CHARS characters are left (or after ROW_CHARS characters when it has none), else at the end.
@@ -143,7 +163,7 @@ fn row_end(text: &str, s: usize) -> usize {
 }
 
 pub fn new_bank() -> Texts {
-    Arc::new(Mutex::new(TextBank { slots: slot_table(), original: slot_table(), edited: [[false; SLOTS]; 2], generation: [0; 2], filled: false }))
+    Arc::new(Mutex::new(TextBank { slots: slot_table(), original: slot_table(), edited: [[false; SLOTS]; 2], generation: [0; 2], syllable_labels: Vec::new(), line_labels: Vec::new(), label_generation: 0, filled: false }))
 }
 
 impl TextBank {
@@ -224,6 +244,21 @@ impl TextBank {
             }
         }
         len
+    }
+
+    /// The Start Syl (`lines` false) or Start Line knob's label at `position` in `slot`: the
+    /// syllable's or line's number (from 1) and its text, cut to LABEL_CHARS characters ("37 lo",
+    /// "4 Every so…"); the number alone until the slot is planned.
+    pub fn label(&self, lines: bool, slot: usize, position: f32) -> String {
+        let table = if lines { &self.line_labels } else { &self.syllable_labels };
+        let Some(texts) = table.get(slot.min(SLOTS - 1)) else { return "1".to_string() };
+        let i = position_index(position, texts.len());
+        let Some(text) = texts.get(i) else { return "1".to_string() };
+        let mut shown: String = text.chars().take(LABEL_CHARS).collect();
+        if text.chars().count() > LABEL_CHARS {
+            shown.push('…');
+        }
+        format!("{} {}", i + 1, shown.trim_end())
     }
 
     /// The typed slots, for the project: "CMT1", then per slot target, slot, length (u16 LE), text.

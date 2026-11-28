@@ -73,7 +73,8 @@ Each note sings the next syllable of the lyrics, as CHIMERA's Sing mode does.
 
 - **Lyrics** picks one of eight lines from `Content/lyrics.txt` in the plugin folder. Edit that file on
   the drive to sing your own words, or type them on the WORDS page.
-- **Start Syl** sets where the lyrics start.
+- **Start Syl** sets where the lyrics start. Its turn covers the slot from its first syllable to its
+  last, and it shows the syllable it lands on (`3 there`).
 - On the SING page, in front of the face, **NOW** shows the syllable just sung and **NEXT** the one
   the next note sings. A vowel carried on to the next note (a `-` or `~` between spaces in the lyrics)
   reads as its syllable with a `~`.
@@ -110,7 +111,8 @@ A note sings one held vowel at its pitch. Play legato: the last key held sets th
 Each note says the next line of the chosen text.
 
 - **Speech** picks one of eight blocks of lines in `Content/speech.txt` (blocks are separated by a blank
-  line). **Start Line** sets where it starts and **Speech Rate** how fast it talks.
+  line). **Start Line** sets where it starts (its turn covers the slot's lines, and it shows the
+  line it lands on) and **Speech Rate** how fast it talks.
 - C3 speaks at the body's natural pitch. Other keys move the whole line up or down, up to two octaves.
 - On the SPEAK page, under the chin, **NOW** shows the line just said and **NEXT** the line the next
   note says. A line longer than the screen's 31 characters ends in "…".
@@ -359,8 +361,9 @@ Measured on an MPC One+, speaking, as a share of a 128-frame block:
 | **Now** | **18.5 to 19.3 %** (99th percentile 25 to 27 %, idle 0.6 %) |
 
 **HQ** (on the BODY page, off by default) runs the airway at 2x, as the desktop plugin does, without the tone
-filters and the cleanup. Its spectrum from 4 to 16 kHz comes within 0.3 dB of the desktop's on average, for
-2.0 to 2.1 times the instructions of the standard voice (counted under an emulator).
+filters and the cleanup, and with one small shelf at the top. Its spectrum from 4 to 16 kHz comes within
+0.1 dB of the desktop's on average, for 2.0 to 2.1 times the instructions of the standard voice (counted
+under an emulator).
 
 <details>
 <summary><b>Build from source</b></summary>

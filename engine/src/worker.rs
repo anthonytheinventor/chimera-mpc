@@ -273,6 +273,21 @@ fn plan_speech(slots: &[Vec<String>], g2p: &EnglishG2P, rate: f64, ipa: bool, qu
     Some(Speech { lines, pads, texts })
 }
 
+/// The planned texts into the bank, for the Start Syl and Start Line knobs' labels.
+fn set_labels(texts: &Texts, syllables: Option<&SylTexts>, lines: Option<&Vec<Vec<String>>>) {
+    let mut b = match texts.lock() {
+        Ok(b) => b,
+        Err(p) => p.into_inner(),
+    };
+    if let Some(s) = syllables {
+        b.syllable_labels = s.clone();
+    }
+    if let Some(l) = lines {
+        b.line_labels = l.clone();
+    }
+    b.label_generation += 1;
+}
+
 fn run(hub: &Hub, fs: f64, content: Option<&str>, texts: &Texts) {
     // the text files fill the slots no project has typed into (once per plugin: the bank outlives
     // engines)
@@ -307,6 +322,7 @@ fn run(hub: &Hub, fs: f64, content: Option<&str>, texts: &Texts) {
     if quitting() {
         return;
     }
+    set_labels(texts, Some(&lyrics.1), None);
     if let Ok(mut o) = hub.out.lock() {
         o.lyrics = Some(lyrics);
     }
@@ -342,6 +358,7 @@ fn run(hub: &Hub, fs: f64, content: Option<&str>, texts: &Texts) {
                 } else {
                     lyrics_gen = g;
                     let l = plan_lyrics(&strings, &g2p);
+                    set_labels(texts, Some(&l.1), None);
                     if let Ok(mut o) = hub.out.lock() {
                         o.lyrics = Some(l);
                     }
@@ -355,6 +372,7 @@ fn run(hub: &Hub, fs: f64, content: Option<&str>, texts: &Texts) {
             if built_speech != Some((r.speech_rate, r.ipa)) {
                 let Some(s) = plan_speech(&speech_text, &g2p, r.speech_rate as f64, r.ipa, &hub.quit) else { return };
                 built_speech = Some((r.speech_rate, r.ipa));
+                set_labels(texts, None, Some(&s.texts));
                 // an unclaimed older plan is replaced (and freed) here
                 if let Ok(mut o) = hub.out.lock() {
                     o.speech = Some(s);

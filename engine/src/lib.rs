@@ -81,9 +81,9 @@ pub mod p {
     pub const RESTART: usize = 34; // 0/1: lyrics and lines from their start when the transport starts
     pub const MPE: usize = 35; // 0/1: MIDI channels 2-16 are MPE note channels
     pub const LYRICS: usize = 36; // slot 0..7
-    pub const START_SYL: usize = 37; // syllable the lyrics start from
+    pub const START_SYL: usize = 37; // where the lyrics start: 0..1 across the slot's syllables
     pub const SPEECH: usize = 38; // slot 0..7
-    pub const START_LINE: usize = 39; // line the speech starts from
+    pub const START_LINE: usize = 39; // where the speech starts: 0..1 across the slot's lines
     pub const SPEECH_RATE: usize = 40; // x
     pub const IPA: usize = 41; // 0/1: the speech text is IPA
     pub const SPEAK: usize = 42; // momentary: say the next line
@@ -242,8 +242,9 @@ pub(crate) fn set_tone(v: &mut HumanVoice, fs: f64, beatbox: bool) {
 /// the geometry every 4 control steps and every 4 samples, no second geometry pass after a
 /// contact correction, the cheaper arithmetic and the single-precision (NEON) airway.
 /// HQ: plain 2x at 44.1 and 48 kHz, as CHIMERA's desktop plugin runs, with none of the 1x tone
-/// filters or fixes (set_tone, fix C); the other settings stay (at 2x they come within 0.3 dB of
-/// the desktop's sound in the beat-lab air study). About twice the CPU.
+/// filters or fixes (set_tone, fix C), only a small shelf at the top; the other settings stay
+/// (at 2x they come within 0.3 dB of the desktop's sound in the beat-lab air study). About twice
+/// the CPU.
 pub(crate) fn mpc_voice(fs: f64, body: BodyMix, hq: bool) -> Box<HumanVoice> {
     let os = if fs >= 40000.0 { if hq { 2 } else { 1 } } else { oversample_for(fs) };
     let mut v = Box::new(HumanVoice::with_sections(fs, body.body(), os, 2.0, 1.4));
@@ -260,6 +261,12 @@ pub(crate) fn mpc_voice(fs: f64, body: BodyMix, hq: bool) -> Box<HumanVoice> {
         v.contact_predict = true;
     }
     set_tone(&mut v, fs, false);
+    if hq && os == 2 {
+        // HQ's one filter (fitted to the desktop plugin like set_tone's): the MPC settings at 2x
+        // come out 1 dB bright at 16 kHz and 2 dB at 20 kHz; this shelf leaves the voice within
+        // 0.2 dB of the desktop's from 6 to 20 kHz
+        v.add_output_shelf(16559.0 * fs / 44100.0, 1.0, -2.37);
+    }
     v.set_source(&SourcePatch::f0(default_f0(body)));
     // a voice's first control step sizes some of its buffers: do it here, not on the audio thread
     v.render(&mut [0.0; 128]);
@@ -706,7 +713,7 @@ impl ChimeraMpc {
                     let new = core::mem::take(&mut l[s]);
                     let old = self.singer.set_syllables(new);
                     self.trash(Trash::Syllables(old));
-                    self.singer.set_cursor(self.params[p::START_SYL].round().max(0.0) as usize);
+                    self.singer.set_cursor(self.start_syl());
                 }
                 _ => self.applied[p::LYRICS] = f32::NAN,
             }
@@ -721,10 +728,12 @@ impl ChimeraMpc {
             if self.speech.as_ref().is_none_or(|o| o.texts.get(slot) != s.texts.get(slot)) {
                 self.speech_said = None;
             }
+            let first = self.speech.is_none();
             if let Some(old) = self.speech.replace(s) {
                 self.trash(Trash::Speech(old));
             }
-            self.speech_cursor = self.speech_cursor.min(self.lines_len().saturating_sub(1));
+            // the first lines: Start Line can point among them now
+            self.speech_cursor = if first { self.start_line() } else { self.speech_cursor.min(self.lines_len().saturating_sub(1)) };
         }
         if let Some((mix, hq, v)) = blend {
             if hq == self.hq && self.wanted_blend() == Some(mix) && self.playing != Playing::Blend(mix) {
@@ -810,6 +819,17 @@ impl ChimeraMpc {
             None => self.first_lyrics = outgoing,
         }
         self.sung_slot = Some(slot);
+    }
+
+    /// The syllable Start Syl points at in the slot being sung (its position across them).
+    fn start_syl(&self) -> usize {
+        let n = self.sung_slot.and_then(|s| self.syl_texts.get(s)).map_or(0, |t| t.len());
+        texts::position_index(self.params[p::START_SYL], n)
+    }
+
+    /// The line Start Line points at in the speech slot (its position across its lines).
+    fn start_line(&self) -> usize {
+        texts::position_index(self.params[p::START_LINE], self.lines_len())
     }
 
     fn speech_slot(&self) -> usize {
@@ -1077,10 +1097,10 @@ impl ChimeraMpc {
             self.sing_slot((q[p::LYRICS].round().max(0.0) as usize).min(SLOTS - 1));
         }
         if changed(p::START_SYL) || changed(p::LYRICS) {
-            self.singer.set_cursor(q[p::START_SYL].round().max(0.0) as usize);
+            self.singer.set_cursor(self.start_syl());
         }
         if changed(p::SPEECH) || changed(p::START_LINE) {
-            self.speech_cursor = q[p::START_LINE].round().max(0.0) as usize;
+            self.speech_cursor = self.start_line();
         }
         if changed(p::SPEECH) {
             self.speech_said = None;
@@ -1454,8 +1474,8 @@ impl ChimeraMpc {
         let jumped = t.playing && was.playing && matches!((t.beats, was.beats), (Some(now), Some(last)) if now < last - 1e-3);
         self.transport = t;
         if (started || jumped) && self.params[p::RESTART] >= 0.5 {
-            self.singer.set_cursor(self.params[p::START_SYL].round().max(0.0) as usize);
-            self.speech_cursor = self.params[p::START_LINE].round().max(0.0) as usize;
+            self.singer.set_cursor(self.start_syl());
+            self.speech_cursor = self.start_line();
         }
         if was.playing && !t.playing {
             self.stop_notes();
@@ -1728,6 +1748,41 @@ pub extern "C" fn cm_texts_save(t: *const TextBankHandle, out: *mut u8, cap: i32
         data.len() as i32
     }))
     .unwrap_or(0)
+}
+
+/// The Start Syl (`lines` 0) or Start Line (1) knob's label at `position` (0..1) in `slot`: the
+/// syllable's or line's number and text ("37 lo"), NUL-terminated into `out` (cut at a character
+/// boundary). Returns its length. On the host's thread: it locks the bank, which the audio thread
+/// only ever tries to lock.
+#[unsafe(no_mangle)]
+pub extern "C" fn cm_texts_label(t: *const TextBankHandle, lines: i32, slot: i32, position: f32, out: *mut u8, cap: i32) -> i32 {
+    let Some(bank) = bank_of(t) else { return 0 };
+    if out.is_null() || cap <= 0 {
+        return 0;
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        let s = match bank.lock() {
+            Ok(b) => b.label(lines != 0, slot.max(0) as usize, position),
+            Err(_) => return 0,
+        };
+        let mut n = s.len().min(cap as usize - 1);
+        while !s.is_char_boundary(n) {
+            n -= 1;
+        }
+        // SAFETY: the caller gives cap bytes
+        let o = unsafe { std::slice::from_raw_parts_mut(out, cap as usize) };
+        o[..n].copy_from_slice(&s.as_bytes()[..n]);
+        o[n] = 0;
+        n as i32
+    }))
+    .unwrap_or(0)
+}
+
+/// Moves when the knobs' labels change (a slot planned again), so the plugin has the host read
+/// them again.
+#[unsafe(no_mangle)]
+pub extern "C" fn cm_texts_label_generation(t: *const TextBankHandle) -> u32 {
+    bank_of(t).and_then(|b| b.lock().ok().map(|b| b.label_generation as u32)).unwrap_or(0)
 }
 
 /// A project's typed texts (as cm_texts_save wrote them). Returns 1 if they were ours. The host's

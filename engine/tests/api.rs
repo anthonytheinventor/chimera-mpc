@@ -1292,8 +1292,9 @@ fn singing_moves_now_and_next_through_the_lyrics() {
     // the serial stands still while nothing changes
     r.render(0.2);
     assert_eq!(now_next(&r).2, serial);
-    // Start Syl moves NEXT; NOW stays the syllable last sung
-    r.set(p::START_SYL, 2.0);
+    // Start Syl moves NEXT; NOW stays the syllable last sung (a position across the slot's ten
+    // syllables: 2/9 is the third)
+    r.set(p::START_SYL, 2.0 / 9.0);
     r.render(0.02);
     let (now, next, _) = now_next(&r);
     assert_eq!((now.as_str(), next.as_str()), ("a", "there"));
@@ -1669,4 +1670,42 @@ fn hq_switches_every_voice_and_keeps_the_note_sounding() {
         assert!(rms(&r.out) < b * 0.2, "body {body}: the note did not end at its release");
         assert_eq!(cm_failed(r.h), 0);
     }
+}
+
+/// Start Syl and Start Line are positions across the slot (0 the first syllable or line, 1 the
+/// last), and the knobs' labels show where they land: the number and the text.
+#[test]
+fn start_knobs_are_positions_with_labels() {
+    let t = cm_texts_new();
+    let dir = CString::new(content_dir()).unwrap();
+    let h = cm_new(FS, dir.as_ptr(), t);
+    let mut params = vec![0.0f32; p::COUNT];
+    cm_param_defaults(params.as_mut_ptr(), p::COUNT as i32);
+    let mut r = Rig { h, params, notes: [0.0; 16], accents: [0.0; 16], out: Vec::new() };
+    r.set(p::MODE, 0.0);
+    r.wait_for_lyrics();
+    let label = |lines: i32, slot: i32, pos: f32| {
+        let mut b = [0u8; 64];
+        let n = cm_texts_label(t, lines, slot, pos, b.as_mut_ptr(), 64);
+        String::from_utf8_lossy(&b[..n as usize]).to_string()
+    };
+    // "Hello there, I am a voice made of air.": ten syllables
+    assert_eq!(label(0, 0, 0.0), "1 Hel");
+    assert_eq!(label(0, 0, 2.0 / 9.0), "3 there");
+    assert_eq!(label(0, 0, 1.0), "10 air");
+    // the lines: the first and the last of speech slot 1, a long one cut with "..."
+    let first = label(1, 0, 0.0);
+    let last = label(1, 0, 1.0);
+    println!("lines: {first:?} .. {last:?}");
+    assert!(first.starts_with("1 "), "{first}");
+    assert!(last.chars().count() <= 14, "{last}");
+    // the knob at the end sings the last syllable next
+    r.set(p::START_SYL, 1.0);
+    r.render(0.05);
+    assert_eq!(now_next(&r).1, "air");
+    let g = cm_texts_label_generation(t);
+    assert!(g > 0);
+    cm_free(r.h);
+    std::mem::forget(r);
+    cm_texts_free(t);
 }

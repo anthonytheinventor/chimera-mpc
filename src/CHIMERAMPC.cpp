@@ -91,9 +91,9 @@ enum ParamIndex
     kRestart,       // Sing, Speak: back to Start Syl / Start Line when the transport starts
     kMpe,           // MPE: channels 2-16 are note channels (bend, pressure, slide per note)
     kLyrics,        // Sing: lyrics slot 1..8
-    kStartSyl,      // Sing: the syllable the lyrics start from
+    kStartSyl,      // Sing: where the lyrics start, 0..1 across the slot's syllables (shown as the syllable)
     kSpeech,        // Speak: text slot 1..8 (Content/speech.txt)
-    kStartLine,     // Speak: the line it starts from
+    kStartLine,     // Speak: where it starts, 0..1 across the slot's lines (shown as the line)
     kSpeechRate,    // Speak: speed, x
     kIpa,           // Speak: the text is IPA
     kSpeak,         // Speak: say the next line (on its rise)
@@ -234,9 +234,9 @@ public:
         addParam(mpc::boolParam ("restart",      "Restart",     true));
         addParam(mpc::boolParam ("mpe",          "MPE",         false));
         addParam(mpc::choiceParam("lyrics_slot", "Lyrics",      {"1", "2", "3", "4", "5", "6", "7", "8"}, 0));
-        addParam(mpc::intParam  ("start_syl",    "Start Syl",   0, 2047, 0));
+        addParam(mpc::floatParam("start_syl",    "Start Syl",   0.0f, 1.0f, 0.0f, "", 3));
         addParam(mpc::choiceParam("speech_slot", "Speech",      {"1", "2", "3", "4", "5", "6", "7", "8"}, 0));
-        addParam(mpc::intParam  ("start_line",   "Start Line",  0, 2047, 0));
+        addParam(mpc::floatParam("start_line",   "Start Line",  0.0f, 1.0f, 0.0f, "", 3));
         addParam(mpc::floatParam("speech_rate",  "Speech Rate", 0.5f, 1.8f, 1.0f, "x", 2));
         addParam(mpc::boolParam ("ipa",          "IPA",         false));
         addParam(mpc::boolParam ("speak",        "Speak",       false));
@@ -424,7 +424,15 @@ public:
     // screen's Now and Next (the host's thread).
     bool formatValue(int index, float plainValue, std::string& out) override
     {
-        (void)plainValue;
+        if (index == kStartSyl || index == kStartLine)
+        {
+            // where the knob lands in the slot: the syllable's or line's number and text ("37 lo")
+            char buf[64];
+            const bool lines = index == kStartLine;
+            const int n = cm_texts_label(texts_, lines ? 1 : 0, getInt(lines ? kSpeech : kLyrics), plainValue, (uint8_t*)buf, sizeof buf);
+            out.assign(buf, (size_t)std::max(0, n));
+            return true;
+        }
         if (index == kNow || index == kNext)
         {
             // "NOW\nNEXT", each within the framework's 31 characters (the engine keeps them so)
@@ -730,6 +738,7 @@ private:
         int lastStepCount = stepCount_.load(std::memory_order_acquire), shownStep = -1, stepLooks = 0;
         int shownNote = -1;
         int lastNowNext = -1;
+        uint32_t lastLabels = 0;
         uint32_t lastProcessed = 0;
         for (;;)
         {
@@ -832,6 +841,15 @@ private:
                 notifyHostParameterChanged(kNow);
                 setNormalised(kNext, (float)nowNext / 1023.0f);
                 notifyHostParameterChanged(kNext);
+            }
+            // the Start Syl and Start Line labels: read again once a slot is planned again (typed),
+            // held while a setting moves
+            const uint32_t labels = cm_texts_label_generation(texts_);
+            if (labels != lastLabels && knobLooks == 0)
+            {
+                lastLabels = labels;
+                notifyHostParameterChanged(kStartSyl);
+                notifyHostParameterChanged(kStartLine);
             }
             // Learn's result, at once (it is not a knob sweep)
             if (padLearned_.exchange(false, std::memory_order_acq_rel)) notifyHostParameterChanged(kPadNotes);
