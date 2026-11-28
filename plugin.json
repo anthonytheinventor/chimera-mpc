@@ -12,6 +12,6 @@
   "file64": "VST/chimera-mpc-arm64.so",
   "description": "CHIMERA's physical-model voice (Jameson Hodge, MIT) on the MPC: a simulated airway sings the notes you play.",
   "author": "anthonytheinventor",
-  "url": "",
+  "url": "https://github.com/anthonytheinventor/chimera-mpc",
   "license": "MIT"
 }
