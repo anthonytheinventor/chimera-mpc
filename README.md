@@ -8,6 +8,7 @@
   <img src="https://img.shields.io/badge/format-VST2_instrument-5BE381?style=for-the-badge&labelColor=060A10" alt="VST2 instrument">
   <img src="https://img.shields.io/badge/voice-physical_model-FFB340?style=for-the-badge&labelColor=060A10" alt="Physical-model voice">
   <img src="https://img.shields.io/badge/license-MIT-FF73CF?style=for-the-badge&labelColor=060A10" alt="MIT license">
+  <a href="https://ko-fi.com/anthonytheinventor"><img src="https://img.shields.io/badge/Ko--fi-tip_jar-FF5E5B?style=for-the-badge&logo=ko-fi&logoColor=white&labelColor=060A10" alt="Ko-fi tip jar"></a>
 </p>
 
 <p align="center">
@@ -55,6 +56,9 @@ engine, with settings that let it fit a 32-bit MPC. It is an unofficial port.
 </td>
 </tr>
 </table>
+
+CHIMERA MPC is free. If the port ends up on your tracks, you can leave a tip at
+[ko-fi.com/anthonytheinventor](https://ko-fi.com/anthonytheinventor).
 
 ## Four modes
 
