@@ -296,12 +296,14 @@ fn set_labels(texts: &Texts, syllables: Option<&SylTexts>, lines: Option<&Vec<Ve
 
 fn run(hub: &Hub, fs: f64, content: Option<&str>, texts: &Texts) {
     // the text files fill the slots no project has typed into (once per plugin: the bank outlives
-    // engines)
-    if let Ok(mut b) = texts.lock()
+    // engines); read before the bank is locked, so typing and a project load do not wait for the
+    // drive
+    let filled = texts.lock().map(|b| b.filled).unwrap_or(true);
+    let files = (!filled).then(|| (lyric_slots(&read_text(content, "lyrics.txt")), speech_slots(&read_text(content, "speech.txt"))));
+    if let Some((lyrics, speech)) = files
+        && let Ok(mut b) = texts.lock()
         && !b.filled
     {
-        let lyrics = lyric_slots(&read_text(content, "lyrics.txt"));
-        let speech = speech_slots(&read_text(content, "speech.txt"));
         for s in 0..SLOTS {
             b.original[TARGET_LYRICS][s].set(&lyrics[s]);
             b.original[TARGET_SPEECH][s].set(&speech[s].join("\n"));

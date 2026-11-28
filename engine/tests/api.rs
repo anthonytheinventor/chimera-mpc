@@ -602,7 +602,12 @@ fn the_keyboard_does_not_type_while_the_sequence_plays() {
         cm_render(r.h, out.as_mut_ptr(), 128);
     }
     // (a tap that finds the text bank busy with the engine's thread is typed at a later block)
-    r.render(0.05);
+    for _ in 0..40 {
+        if cm_text_preview(r.h, buf.as_mut_ptr(), 64) != during {
+            break;
+        }
+        r.render(0.025);
+    }
     assert_ne!(cm_text_preview(r.h, buf.as_mut_ptr(), 64), during, "a tap did not type while stopped");
 }
 
@@ -1710,4 +1715,75 @@ fn start_knobs_are_positions_with_labels() {
     cm_free(r.h);
     std::mem::forget(r);
     cm_texts_free(t);
+}
+
+/// Audit 2026-11-28: a value that is not a number (a corrupt project) is ignored, so the voice
+/// keeps sounding (a NaN Gain or Bright stayed in the smoothed level for good: silence).
+#[test]
+fn a_nan_parameter_does_not_silence_the_voice() {
+    for i in [p::GAIN, p::BRIGHT, p::PRESSED, p::PITCH] {
+        let mut r = Rig::new();
+        r.set(p::MODE, 1.0);
+        r.set(p::BREATHE, 1.0);
+        r.render(0.5);
+        r.set(i, f32::NAN);
+        r.render(0.3);
+        r.out.clear();
+        r.render(0.3);
+        let level = rms(&r.out);
+        assert!(r.out.iter().all(|x| x.is_finite()), "parameter {i}: output not finite");
+        assert!(level > 0.01, "parameter {i}: NaN silenced the voice ({level:.4})");
+    }
+}
+
+/// Audit 2026-11-28: Play's Breathe drone (no key) keeps its pitch when the voice is swapped (a
+/// body change, HQ), instead of jumping to the new body's own pitch.
+#[test]
+fn the_breathe_drone_keeps_its_pitch_across_a_voice_swap() {
+    let mut r = Rig::new();
+    r.set(p::MODE, 1.0);
+    r.set(p::BREATHE, 1.0);
+    r.set(p::PITCH, 220.0);
+    r.render(1.0);
+    r.out.clear();
+    r.render(0.4);
+    let before = pitch_of(&r.out);
+    r.set(p::BODY, 1.0);
+    r.render(0.8);
+    r.out.clear();
+    r.render(0.4);
+    let after = pitch_of(&r.out);
+    cm_set_hq(r.h, 1);
+    assert!(r.wait_for_hq(10));
+    r.render(0.8);
+    r.out.clear();
+    r.render(0.4);
+    let hq = pitch_of(&r.out);
+    eprintln!("drone: {before:.0} Hz, after a body change {after:.0} Hz, after HQ {hq:.0} Hz");
+    for (what, f) in [("body change", after), ("HQ", hq)] {
+        assert!((f / before - 1.0).abs() < 0.03, "{what}: the drone moved from {before:.0} to {f:.0} Hz");
+    }
+}
+
+/// Audit 2026-11-28: Learn All carries on across a voice swap (a body change sent it back to
+/// pad 1).
+#[test]
+fn learn_all_carries_on_across_a_body_change() {
+    let mut r = Rig::new();
+    r.set(p::MODE, 3.0);
+    r.set(p::FOLLOW, 0.0);
+    r.set(p::PAD_NOTES, PAD_NOTES_LEARN_ALL as f32);
+    r.render(0.2);
+    let mut out = [0i32; 18];
+    for n in [36, 38, 40, 41, 43] {
+        cm_note_on(r.h, n, 100);
+        r.render(0.02);
+        cm_note_off(r.h, n);
+    }
+    cm_pad_learn(r.h, out.as_mut_ptr());
+    assert_eq!(out[0], 5);
+    r.set(p::BODY, 2.0);
+    r.render(0.2);
+    cm_pad_learn(r.h, out.as_mut_ptr());
+    assert_eq!(out[0], 5, "a body change sent Learn All back");
 }

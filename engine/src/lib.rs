@@ -241,11 +241,11 @@ pub(crate) fn set_tone(v: &mut HumanVoice, fs: f64, beatbox: bool) {
 /// A voice with the MPC settings: 1x at 44.1 and 48 kHz, lean trachea and nose sections,
 /// the geometry every 4 control steps and every 4 samples, no second geometry pass after a
 /// contact correction, the cheaper arithmetic and the single-precision (NEON) airway.
-/// HQ: 2x at 44.1 and 48 kHz, as CHIMERA's desktop plugin runs, with none of the 1x tone filters
-/// or fixes (set_tone, fix C). It takes the lean 2x step (the fork's os2-research work): the
-/// geometry every 16 samples, its coefficients gliding toward each new shape every 4 samples, and
-/// a single-precision decimator; about 1.6 times the standard voice's instructions (plain 2x: 2.0
-/// to 2.1) for the same sound (beat-lab air study), with a small shelf at the top.
+/// HQ: plain 2x at 44.1 and 48 kHz, as CHIMERA's desktop plugin runs, without the 1x tone filters
+/// (set_tone) but with fix C, and a small shelf at the top; about twice the standard voice's
+/// instructions. (The fork's lean 2x step was tried for HQ and left out: geometry every 16 samples
+/// puts a click on the kick's release and a buzz at 5.5 kHz on hums that the desktop does not
+/// have; click study 2026-11-28.)
 pub(crate) fn mpc_voice(fs: f64, body: BodyMix, hq: bool) -> Box<HumanVoice> {
     let os = if fs >= 40000.0 { if hq { 2 } else { 1 } } else { oversample_for(fs) };
     let mut v = Box::new(HumanVoice::with_sections(fs, body.body(), os, 2.0, 1.4));
@@ -254,24 +254,20 @@ pub(crate) fn mpc_voice(fs: f64, body: BodyMix, hq: bool) -> Box<HumanVoice> {
     v.set_contact_reapply(false);
     v.airway.net.approx = APPROX_WALLS | APPROX_KINETIC;
     v.set_fast_airway(true);
-    if hq && os == 2 {
-        v.set_geo_every(16);
-        v.set_lean_step(true);
-        v.airway.net.set_fast_glides(true, 4, 0xff);
-    }
-    if os == 1 {
-        // what the anatomy every 4 control steps leaves (beat-lab "fix C"): a closure's slew limits
-        // taken in 4 steps and the tongue kept out of the palate between anatomy passes (the click
-        // before a hit, late releases)
+    if os == 1 || hq {
+        // what the anatomy every 4 control steps leaves (beat-lab "fix C"), at 1x and in HQ alike:
+        // a closure's slew limits taken in 4 steps and the tongue kept out of the palate between
+        // anatomy passes (the ticks before a hit, clicks on plosives and late releases; the desktop
+        // runs the anatomy every step and has none of them)
         v.set_slew_substeps(4);
         v.contact_predict = true;
     }
     set_tone(&mut v, fs, false);
     if hq && os == 2 {
-        // HQ's one filter (fitted to the desktop plugin like set_tone's): the lean 2x step comes
-        // out 1.6 dB bright at 16 kHz and 2.3 dB at 20 kHz; this shelf leaves the voice within
-        // 0.2 dB of the desktop's from 6 to 20 kHz
-        v.add_output_shelf(15079.0 * fs / 44100.0, 1.0, -2.33);
+        // HQ's one filter (fitted to the desktop plugin like set_tone's): with fix C the MPC
+        // settings at 2x come within 0.2 dB of the desktop up to 16 kHz and 1.6 dB bright at
+        // 20 kHz; this shelf takes the top down to match
+        v.add_output_shelf(19465.0 * fs / 44100.0, 1.0, -2.65);
     }
     v.set_source(&SourcePatch::f0(default_f0(body)));
     // a voice's first control step sizes some of its buffers: do it here, not on the audio thread
@@ -645,9 +641,12 @@ impl ChimeraMpc {
             incoming.score.add(g);
         }
         self.singer.rebase(delta);
-        // Play: the held key's pitch (install_voice starts the new voice at the body's own)
-        if self.mode == MODE_PLAY && self.n_keys > 0 {
-            self.engine.set_source(&SourcePatch::f0(midi_to_hz(self.keys[self.n_keys - 1] as f64)));
+        // Play: the held key's pitch (install_voice starts the new voice at the body's own), or
+        // with no key the pitch the outgoing voice had (the Pitch knob's or the last key's: the
+        // Breathe drone keeps it)
+        if self.mode == MODE_PLAY {
+            let f0 = if self.n_keys > 0 { midi_to_hz(self.keys[self.n_keys - 1] as f64) } else { voice.source.f0 };
+            self.engine.set_source(&SourcePatch::f0(f0));
         }
         // the new voice's clock starts at zero: the beat's hits are looked at from there
         self.hit_clock = self.engine.clock();
@@ -665,10 +664,11 @@ impl ChimeraMpc {
         // (the lyrics stay: the singer keeps its syllables; the momentary controls keep what they
         // had, or a held pad, consonant or key would act again)
         // (and the start syllable, speech slot and start line keep theirs, or a body change
-        // would send Sing and Speak back to where they start)
+        // would send Sing and Speak back to where they start; Pad 1 Note keeps its, or a Learn
+        // or Learn All under way would start over)
         let kept = self.applied;
         self.applied = [f32::NAN; p::COUNT];
-        for i in [p::LYRICS, p::SPEAK, p::CONSONANT, p::PAD, p::KEY, p::START_SYL, p::SPEECH, p::START_LINE] {
+        for i in [p::LYRICS, p::SPEAK, p::CONSONANT, p::PAD, p::KEY, p::START_SYL, p::SPEECH, p::START_LINE, p::PAD_NOTES] {
             self.applied[i] = kept[i];
         }
     }
@@ -1860,7 +1860,7 @@ pub extern "C" fn cm_free(h: *mut ChimeraMpc) {
 /// many parameters the engine has.
 #[unsafe(no_mangle)]
 pub extern "C" fn cm_param_defaults(out: *mut f32, n: i32) -> i32 {
-    let d = defaults();
+    let Ok(d) = catch_unwind(defaults) else { return 0 };
     if !out.is_null() && n > 0 {
         let k = (n as usize).min(p::COUNT);
         // SAFETY: the caller gives room for n values
@@ -1877,7 +1877,15 @@ pub extern "C" fn cm_set_params(h: *mut ChimeraMpc, values: *const f32, n: i32) 
     }
     // SAFETY: the caller gives n values
     let v = unsafe { std::slice::from_raw_parts(values, (n as usize).min(p::COUNT)) };
-    guarded(h, |e| e.params[..v.len()].copy_from_slice(v));
+    // a value that is not a number (a corrupt project) is left out: the one held stays (a NaN
+    // would stay in the smoothed gain and expression for good)
+    guarded(h, |e| {
+        for (d, &x) in e.params.iter_mut().zip(v) {
+            if x.is_finite() {
+                *d = x;
+            }
+        }
+    });
 }
 
 /// The host's transport for the block about to render (`samples` frames). `beats` is the song

@@ -138,7 +138,7 @@ enum ParamIndex
     kStepAccent16 = kStepAccent1 + 15,
     kPadMap1,                  // Beatbox: pad n's note for Pad 1 Note = Custom (Learn All fills them)
     kPadMap16 = kPadMap1 + 15,
-    kHq,                       // HQ: the voices at plain 2x, as CHIMERA's desktop plugin (about twice the CPU)
+    kHq,                       // HQ: the voices at plain 2x, as CHIMERA's desktop plugin, with fix C (about twice the CPU)
     kNumParams
 };
 
@@ -350,7 +350,7 @@ public:
             m.automatable = false;
             addParam(m);
         }
-        // HQ (off by default): plain 2x oversampling instead of the 1x voice and its tone filters
+        // HQ (off by default): plain 2x oversampling instead of the 1x voice and its tone filters (fix C stays)
         addParam(mpc::boolParam("hq", "HQ", false));
         texts_ = cm_texts_new();
 
@@ -457,10 +457,18 @@ public:
     // The typed words go with the project (the host's thread).
     void saveExtraState(std::vector<uint8_t>& out) override
     {
-        const int n = cm_texts_save(texts_, nullptr, 0);
-        if (n <= 0) return;
-        out.resize((size_t)n);
-        cm_texts_save(texts_, out.data(), n);
+        // the size, then the texts; a key typed in between can change the size, so again until the
+        // texts fit what was made room for (the second call copies nothing when they do not)
+        int n = cm_texts_save(texts_, nullptr, 0);
+        for (int tries = 0; n > 0 && tries < 8; ++tries)
+        {
+            out.resize((size_t)n);
+            const int m = cm_texts_save(texts_, out.data(), n);
+            if (m <= 0) break;
+            if (m <= n) { out.resize((size_t)m); return; }
+            n = m;
+        }
+        out.clear();
     }
 
     void loadExtraState(const uint8_t* data, size_t size) override
@@ -585,14 +593,14 @@ public:
                 frame += n;
             }
         }
-        char preview[64];
+        char preview[64] = {};
         const uint32_t serial = cm_text_preview(e, (uint8_t*)preview, sizeof preview);
         if (serial != previewSerialSeen_)
         {
             previewSerialSeen_ = serial;
             writeText(previewBuf_, previewSeq_, previewWrites_, preview);
         }
-        char nowNext[kTextBuf];
+        char nowNext[kTextBuf] = {};
         const uint32_t nowNextSerial = cm_now_next(e, (uint8_t*)nowNext, sizeof nowNext);
         if (nowNextSerial != nowNextSerialSeen_)
         {

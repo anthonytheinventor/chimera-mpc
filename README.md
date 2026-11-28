@@ -305,7 +305,7 @@ with the other tracks.
 | **Breath** | The lung pressure (cmH2O). |
 | **Pressed** | How tightly the vocal folds close. |
 | **Bright**, **Breathy**, **Rough**, **Fry** | Shape the sound of the vocal folds. |
-| **HQ** | Runs the voice at 2x oversampling, as CHIMERA's desktop plugin does, instead of the MPC's tone filters (see [Made to fit a 32-bit MPC](#made-to-fit-a-32-bit-mpc)). Off by default. It takes about 1.6 times the CPU, and a moment to switch: the voice playing carries on until the new one is ready. |
+| **HQ** | Runs the voice at 2x oversampling, as CHIMERA's desktop plugin does, instead of the MPC's tone filters (see [Made to fit a 32-bit MPC](#made-to-fit-a-32-bit-mpc)). Off by default. It takes about twice the CPU, and a moment to switch: the voice playing carries on until the new one is ready. |
 | **Whisper** | Turns the voicing off, in every mode: a whispered song, speech or hum. Its button is in the top bar of every mode's pages. |
 | **Ring**, **Twang** | Both narrow the tube just above the vocal folds; the larger of the two is used. |
 | **Tip Fwd**, **Tip Up** | Place the tongue tip; at their starting values it rests where the jaw and tongue body put it. |
@@ -314,8 +314,9 @@ with the other tracks.
 
 ## Install
 
-1. Copy the folder `anthonytheinventor - VST - CHIMERA MPC` into a folder named `VST2 Plugins` on a
-   drive. An SD card works.
+1. Download the latest zip from the [Releases page](https://github.com/anthonytheinventor/chimera-mpc/releases)
+   and unzip it. Copy the folder `anthonytheinventor - VST - CHIMERA MPC` into a folder named
+   `VST2 Plugins` on a drive. An SD card works.
 2. The MPC needs **MPC OS 3.10.1 or later**, with **Preferences > Enhancements (Beta) > Enable
    Enhancements** and **External Plugin Support** turned on.
 3. Load CHIMERA MPC as the plugin on a track. For the pads in Beatbox, open the track's Pad Perform
@@ -365,18 +366,16 @@ Measured on an MPC One+, speaking, as a share of a 128-frame block:
 | **Now** | **18.5 to 19.3 %** (99th percentile 25 to 27 %, idle 0.6 %) |
 
 **HQ** (on the BODY page, off by default) runs the airway at 2x, as the desktop plugin does, without the tone
-filters and the cleanup. A leaner 2x step keeps its cost down: the mouth's shape is worked out every 16
-samples, with the airway gliding smoothly toward each new shape every 4, and the step down to the output
-rate runs in single precision. Its spectrum from 4 to 16 kHz comes within 0.2 dB of the desktop's on
-average (with one small shelf at the top), for about 1.6 times the instructions of the standard voice
-(counted under an emulator; plain 2x takes 2.0 to 2.1 times).
+filters, keeping the cleanup for the shortcuts. Its spectrum from 4 to 16 kHz comes within 0.1 dB of the
+desktop's on average (with one small shelf at the top), for about twice the instructions of the standard voice
+(counted under an emulator).
 
 <details>
 <summary><b>Build from source</b></summary>
 <br>
 
-CHIMERA MPC builds with the MPC Plugin SDK, against CHIMERA's engine with the changes for the MPC: the
-`mpc-opt` branch of [anthonytheinventor/chimera-vocal-synth](https://github.com/anthonytheinventor/chimera-vocal-synth/tree/mpc-opt),
+CHIMERA MPC builds on Windows with the [MPC Plugin SDK](https://github.com/inmusic-software/mpc-plugin-builder-sdk),
+against CHIMERA's engine with the changes for the MPC: the `mpc-opt` branch of [anthonytheinventor/chimera-vocal-synth](https://github.com/anthonytheinventor/chimera-vocal-synth/tree/mpc-opt),
 a fork of CHIMERA. Put this project in the SDK's `plugins/` folder and the fork beside the SDK folder, so
 the engine finds it at `../../../chimera-vocal-synth`:
 
