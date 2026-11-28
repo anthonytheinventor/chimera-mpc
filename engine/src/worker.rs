@@ -274,18 +274,24 @@ fn plan_speech(slots: &[Vec<String>], g2p: &EnglishG2P, rate: f64, ipa: bool, qu
 }
 
 /// The planned texts into the bank, for the Start Syl and Start Line knobs' labels.
+/// (Copied before the lock and the old ones freed after it: the audio thread types into the bank
+/// under a try_lock, so this holds it only for the swap.)
 fn set_labels(texts: &Texts, syllables: Option<&SylTexts>, lines: Option<&Vec<Vec<String>>>) {
-    let mut b = match texts.lock() {
-        Ok(b) => b,
-        Err(p) => p.into_inner(),
-    };
-    if let Some(s) = syllables {
-        b.syllable_labels = s.clone();
+    let (mut s, mut l) = (syllables.cloned(), lines.cloned());
+    {
+        let mut b = match texts.lock() {
+            Ok(b) => b,
+            Err(p) => p.into_inner(),
+        };
+        if let Some(s) = s.as_mut() {
+            std::mem::swap(&mut b.syllable_labels, s);
+        }
+        if let Some(l) = l.as_mut() {
+            std::mem::swap(&mut b.line_labels, l);
+        }
+        b.label_generation += 1;
     }
-    if let Some(l) = lines {
-        b.line_labels = l.clone();
-    }
-    b.label_generation += 1;
+    drop((s, l));
 }
 
 fn run(hub: &Hub, fs: f64, content: Option<&str>, texts: &Texts) {

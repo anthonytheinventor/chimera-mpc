@@ -241,10 +241,11 @@ pub(crate) fn set_tone(v: &mut HumanVoice, fs: f64, beatbox: bool) {
 /// A voice with the MPC settings: 1x at 44.1 and 48 kHz, lean trachea and nose sections,
 /// the geometry every 4 control steps and every 4 samples, no second geometry pass after a
 /// contact correction, the cheaper arithmetic and the single-precision (NEON) airway.
-/// HQ: plain 2x at 44.1 and 48 kHz, as CHIMERA's desktop plugin runs, with none of the 1x tone
-/// filters or fixes (set_tone, fix C), only a small shelf at the top; the other settings stay
-/// (at 2x they come within 0.3 dB of the desktop's sound in the beat-lab air study). About twice
-/// the CPU.
+/// HQ: 2x at 44.1 and 48 kHz, as CHIMERA's desktop plugin runs, with none of the 1x tone filters
+/// or fixes (set_tone, fix C). It takes the lean 2x step (the fork's os2-research work): the
+/// geometry every 16 samples, its coefficients gliding toward each new shape every 4 samples, and
+/// a single-precision decimator; about 1.6 times the standard voice's instructions (plain 2x: 2.0
+/// to 2.1) for the same sound (beat-lab air study), with a small shelf at the top.
 pub(crate) fn mpc_voice(fs: f64, body: BodyMix, hq: bool) -> Box<HumanVoice> {
     let os = if fs >= 40000.0 { if hq { 2 } else { 1 } } else { oversample_for(fs) };
     let mut v = Box::new(HumanVoice::with_sections(fs, body.body(), os, 2.0, 1.4));
@@ -253,6 +254,11 @@ pub(crate) fn mpc_voice(fs: f64, body: BodyMix, hq: bool) -> Box<HumanVoice> {
     v.set_contact_reapply(false);
     v.airway.net.approx = APPROX_WALLS | APPROX_KINETIC;
     v.set_fast_airway(true);
+    if hq && os == 2 {
+        v.set_geo_every(16);
+        v.set_lean_step(true);
+        v.airway.net.set_fast_glides(true, 4, 0xff);
+    }
     if os == 1 {
         // what the anatomy every 4 control steps leaves (beat-lab "fix C"): a closure's slew limits
         // taken in 4 steps and the tongue kept out of the palate between anatomy passes (the click
@@ -262,10 +268,10 @@ pub(crate) fn mpc_voice(fs: f64, body: BodyMix, hq: bool) -> Box<HumanVoice> {
     }
     set_tone(&mut v, fs, false);
     if hq && os == 2 {
-        // HQ's one filter (fitted to the desktop plugin like set_tone's): the MPC settings at 2x
-        // come out 1 dB bright at 16 kHz and 2 dB at 20 kHz; this shelf leaves the voice within
+        // HQ's one filter (fitted to the desktop plugin like set_tone's): the lean 2x step comes
+        // out 1.6 dB bright at 16 kHz and 2.3 dB at 20 kHz; this shelf leaves the voice within
         // 0.2 dB of the desktop's from 6 to 20 kHz
-        v.add_output_shelf(16559.0 * fs / 44100.0, 1.0, -2.37);
+        v.add_output_shelf(15079.0 * fs / 44100.0, 1.0, -2.33);
     }
     v.set_source(&SourcePatch::f0(default_f0(body)));
     // a voice's first control step sizes some of its buffers: do it here, not on the audio thread

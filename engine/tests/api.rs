@@ -601,6 +601,8 @@ fn the_keyboard_does_not_type_while_the_sequence_plays() {
         cm_set_params(r.h, r.params.as_ptr(), p::COUNT as i32);
         cm_render(r.h, out.as_mut_ptr(), 128);
     }
+    // (a tap that finds the text bank busy with the engine's thread is typed at a later block)
+    r.render(0.05);
     assert_ne!(cm_text_preview(r.h, buf.as_mut_ptr(), 64), during, "a tap did not type while stopped");
 }
 

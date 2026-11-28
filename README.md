@@ -301,7 +301,7 @@ with the other tracks.
 | **Breath** | The lung pressure (cmH2O). |
 | **Pressed** | How tightly the vocal folds close. |
 | **Bright**, **Breathy**, **Rough**, **Fry** | Shape the sound of the vocal folds. |
-| **HQ** | Runs the voice at 2x oversampling, as CHIMERA's desktop plugin does, instead of the MPC's tone filters (see [Made to fit a 32-bit MPC](#made-to-fit-a-32-bit-mpc)). Off by default. It takes about twice the CPU, and a moment to switch: the voice playing carries on until the new one is ready. |
+| **HQ** | Runs the voice at 2x oversampling, as CHIMERA's desktop plugin does, instead of the MPC's tone filters (see [Made to fit a 32-bit MPC](#made-to-fit-a-32-bit-mpc)). Off by default. It takes about 1.6 times the CPU, and a moment to switch: the voice playing carries on until the new one is ready. |
 | **Whisper** | Turns the voicing off, in every mode: a whispered song, speech or hum. Its button is in the top bar of every mode's pages. |
 | **Ring**, **Twang** | Both narrow the tube just above the vocal folds; the larger of the two is used. |
 | **Tip Fwd**, **Tip Up** | Place the tongue tip; at their starting values it rests where the jaw and tongue body put it. |
@@ -361,9 +361,11 @@ Measured on an MPC One+, speaking, as a share of a 128-frame block:
 | **Now** | **18.5 to 19.3 %** (99th percentile 25 to 27 %, idle 0.6 %) |
 
 **HQ** (on the BODY page, off by default) runs the airway at 2x, as the desktop plugin does, without the tone
-filters and the cleanup, and with one small shelf at the top. Its spectrum from 4 to 16 kHz comes within
-0.1 dB of the desktop's on average, for 2.0 to 2.1 times the instructions of the standard voice (counted
-under an emulator).
+filters and the cleanup. A leaner 2x step keeps its cost down: the mouth's shape is worked out every 16
+samples, with the airway gliding smoothly toward each new shape every 4, and the step down to the output
+rate runs in single precision. Its spectrum from 4 to 16 kHz comes within 0.2 dB of the desktop's on
+average (with one small shelf at the top), for about 1.6 times the instructions of the standard voice
+(counted under an emulator; plain 2x takes 2.0 to 2.1 times).
 
 <details>
 <summary><b>Build from source</b></summary>
