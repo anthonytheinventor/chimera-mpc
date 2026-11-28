@@ -27,7 +27,7 @@
 
 [CHIMERA](https://github.com/jamesondh/chimera-vocal-synth) is a voice synthesizer by Jameson Hodge.
 Every sound it makes comes from a simulated airway, not from samples. CHIMERA MPC runs CHIMERA's own
-engine, with settings that let it fit a 32-bit MPC.
+engine, with settings that let it fit a 32-bit MPC. It is an unofficial port.
 
 <table>
 <tr>
@@ -446,5 +446,6 @@ MIT: see [`LICENSE`](LICENSE).
 - The captions in the skin are drawn in **AVHershey Simplex** by Stewart C. Russell (CC0 / WTFPL), from
   Allen V. Hershey's stroke fonts.
 
-<sub>CHIMERA MPC is an independent project, not made or endorsed by Jameson Hodge. Akai and MPC are
+<sub>CHIMERA MPC is an unofficial, independent port, not made or endorsed by Jameson Hodge, who kindly
+allowed the name and the look. Akai and MPC are
 trademarks of their owners; CHIMERA MPC is not affiliated with or endorsed by them.</sub>
