@@ -11,14 +11,8 @@ use crate::SLOTS;
 use std::sync::{Arc, Mutex};
 
 /// Bytes a slot holds (UTF-8; typed keys are ASCII). The plugin's Cursor parameter has a step
-/// for each (kCursorEnd), so a project records this in its saved texts (see `save`).
-pub const TEXT_CAP: usize = 1024;
-/// The slots' size before 1024: a project whose saved texts record no size was saved with it.
-pub const OLD_TEXT_CAP: usize = 600;
-/// A saved record that is not a slot: its target byte (older builds stop reading at it, so it goes
-/// last), then the kind, the length and the value.
-const RECORD_INFO: u8 = 0xFF;
-const INFO_TEXT_CAP: u8 = 1;
+/// for each (kCursorEnd in src/CHIMERAMPC.cpp).
+pub const TEXT_CAP: usize = 4096;
 pub const TARGET_SPEECH: usize = 0;
 pub const TARGET_LYRICS: usize = 1;
 
@@ -104,10 +98,25 @@ impl Slot {
     }
 }
 
+/// A target's slots (speech, lyrics), on the heap: 16 slots of TEXT_CAP bytes is too much to build
+/// on a thread's stack.
+pub type SlotTable = Box<[[Slot; SLOTS]; 2]>;
+
+fn slot_table() -> SlotTable {
+    let mut rows = Vec::with_capacity(2);
+    for _ in 0..2 {
+        rows.push(std::array::from_fn::<Slot, SLOTS, _>(|_| Slot::default()));
+    }
+    match rows.into_boxed_slice().try_into() {
+        Ok(t) => t,
+        Err(_) => unreachable!("two rows"),
+    }
+}
+
 pub struct TextBank {
-    pub slots: [[Slot; SLOTS]; 2],
+    pub slots: SlotTable,
     /// what the text files say, for a slot a loaded project has not typed into
-    pub original: [[Slot; SLOTS]; 2],
+    pub original: SlotTable,
     /// typed into (so the project keeps it, and the text file no longer fills it)
     pub edited: [[bool; SLOTS]; 2],
     /// moves at every change of a target's texts
@@ -118,8 +127,23 @@ pub struct TextBank {
 
 pub type Texts = Arc<Mutex<TextBank>>;
 
+/// Where the preview's row starting at byte `s` ends: after its last space when more than
+/// ROW_CHARS characters are left (or after ROW_CHARS characters when it has none), else at the end.
+fn row_end(text: &str, s: usize) -> usize {
+    let mut last_space = None;
+    for (count, (i, ch)) in text[s..].char_indices().enumerate() {
+        if count == ROW_CHARS {
+            return last_space.unwrap_or(s + i);
+        }
+        if ch == ' ' {
+            last_space = Some(s + i + 1);
+        }
+    }
+    text.len()
+}
+
 pub fn new_bank() -> Texts {
-    Arc::new(Mutex::new(TextBank { slots: [[Slot::default(); SLOTS]; 2], original: [[Slot::default(); SLOTS]; 2], edited: [[false; SLOTS]; 2], generation: [0; 2], filled: false }))
+    Arc::new(Mutex::new(TextBank { slots: slot_table(), original: slot_table(), edited: [[false; SLOTS]; 2], generation: [0; 2], filled: false }))
 }
 
 impl TextBank {
@@ -147,33 +171,30 @@ impl TextBank {
     /// The slot around its cursor (`from_end` characters before the end) as two rows into `out`:
     /// the text wrapped at spaces into rows of up to ROW_CHARS characters (a line break shown as
     /// "/"), the row with the cursor and the one before it, a "\n" between them, and the cursor
-    /// as a thin bar. Returns the length. Allocation-free (fixed arrays on the stack).
+    /// as a thin bar. Returns the length. Allocation-free, and it walks the text in place (a slot
+    /// can be TEXT_CAP long, so no copy of it on the audio thread's stack).
     pub fn preview(&self, target: usize, slot: usize, from_end: usize, out: &mut [u8; PREVIEW_BYTES]) -> usize {
-        let text = self.slots[target.min(1)][slot.min(SLOTS - 1)].as_str();
-        let mut chars = ['\0'; TEXT_CAP];
-        let mut n = 0;
-        for ch in text.chars().take(TEXT_CAP) {
-            chars[n] = if ch == '\n' { '/' } else { ch };
-            n += 1;
-        }
-        let at = n - from_end.min(n);
-        // the rows: each starts where the last ended, breaks after its last space that fits
-        let mut starts = [0usize; TEXT_CAP + 2];
-        let mut rows = 1;
+        let sl = &self.slots[target.min(1)][slot.min(SLOTS - 1)];
+        let text = sl.as_str();
+        let n = text.len();
+        let at = sl.pos_from_end(from_end).min(n);
+        // the rows (byte ranges), each starting where the last ended: the cursor's row (at the very
+        // end: the last row) and the one before it, or the one after it when it is the first
+        let mut before: Option<(usize, usize)> = None;
         let mut s = 0;
-        while n - s > ROW_CHARS {
-            let mut end = s + ROW_CHARS;
-            if let Some(sp) = (s + 1..=end).rev().find(|&i| chars[i - 1] == ' ') {
-                end = sp;
+        let row = loop {
+            let e = row_end(text, s);
+            if e >= n || at < e {
+                break (s, e);
             }
-            starts[rows] = end;
-            rows += 1;
-            s = end;
-        }
-        starts[rows] = n;
-        // the cursor's row (at the very end: the last row), and the one before it
-        let k = if at >= n { rows - 1 } else { (0..rows).rev().find(|&r| starts[r] <= at).unwrap_or(0) };
-        let first = k.saturating_sub(1);
+            before = Some((s, e));
+            s = e;
+        };
+        let (first, second) = match before {
+            Some(b) => (b, Some(row)),
+            None if row.1 < n => (row, Some((row.1, row_end(text, row.1)))),
+            None => (row, None),
+        };
         // one character into the row (dropped if the row or the buffer is full)
         fn put(ch: char, out: &mut [u8; PREVIEW_BYTES], len: &mut usize, row_len: &mut usize) {
             let mut b = [0u8; 4];
@@ -186,27 +207,26 @@ impl TextBank {
         }
         let mut len = 0;
         let mut row_len = 0;
-        for r in first..=(first + 1).min(rows - 1) {
-            if r > first {
+        for (k, r) in [Some(first), second].into_iter().flatten().enumerate() {
+            if k > 0 {
                 out[len] = b'\n';
                 len += 1;
                 row_len = 0;
             }
-            for i in starts[r]..starts[r + 1] {
-                if i == at {
+            for (i, ch) in text[r.0..r.1].char_indices() {
+                if r.0 + i == at {
                     put(CURSOR, out, &mut len, &mut row_len);
                 }
-                put(chars[i], out, &mut len, &mut row_len);
+                put(if ch == '\n' { '/' } else { ch }, out, &mut len, &mut row_len);
             }
-            if at == n && r == rows - 1 {
+            if at == n && r.1 >= n {
                 put(CURSOR, out, &mut len, &mut row_len);
             }
         }
         len
     }
 
-    /// The typed slots, for the project: "CMT1", then per slot target, slot, length (u16 LE), text;
-    /// last, the slots' size (TEXT_CAP) as an info record, which builds from before it skip.
+    /// The typed slots, for the project: "CMT1", then per slot target, slot, length (u16 LE), text.
     pub fn save(&self) -> Vec<u8> {
         let mut out = b"CMT1".to_vec();
         for t in 0..2 {
@@ -220,31 +240,7 @@ impl TextBank {
                 }
             }
         }
-        out.extend_from_slice(&[RECORD_INFO, INFO_TEXT_CAP, 2, 0]);
-        out.extend_from_slice(&(TEXT_CAP as u16).to_le_bytes());
         out
-    }
-
-    /// The slots' size the build that saved `data` had (OLD_TEXT_CAP when it records none), or 0 if
-    /// the data is not ours.
-    pub fn saved_cap(data: &[u8]) -> usize {
-        if data.len() < 4 || &data[..4] != b"CMT1" {
-            return 0;
-        }
-        let mut i = 4;
-        while i + 4 <= data.len() {
-            let (t, kind) = (data[i], data[i + 1]);
-            let n = u16::from_le_bytes([data[i + 2], data[i + 3]]) as usize;
-            i += 4;
-            if i + n > data.len() {
-                break;
-            }
-            if t == RECORD_INFO && kind == INFO_TEXT_CAP && n == 2 {
-                return u16::from_le_bytes([data[i], data[i + 1]]) as usize;
-            }
-            i += n;
-        }
-        OLD_TEXT_CAP
     }
 
     /// A project's typed slots (as `save` wrote them); the slots it did not type into go back to
@@ -267,10 +263,6 @@ impl TextBank {
             let (t, s) = (data[i] as usize, data[i + 1] as usize);
             let n = u16::from_le_bytes([data[i + 2], data[i + 3]]) as usize;
             i += 4;
-            if i + n <= data.len() && data[i - 4] == RECORD_INFO {
-                i += n; // an info record (the slots' size): not a slot
-                continue;
-            }
             if i + n > data.len() || t > 1 || s >= SLOTS {
                 break;
             }

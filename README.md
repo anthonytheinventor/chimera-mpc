@@ -190,7 +190,7 @@ sings) and **Type Slot** (1 to 8), then type on the keyboard.
 | **Line** | For Speak, starts a new line: each note says the next line. |
 
 - The slot starts with the line from the text file. What you type replaces it and is saved with the
-  project. A slot holds up to 1024 characters.
+  project. A slot holds up to 4096 characters.
 - A moment after you stop typing, the next note says (or sings) the new words. **Speak** says the next
   line without a key.
 - The text box shows two rows of the text around the cursor (each row up to 30 characters, broken at
@@ -299,7 +299,7 @@ with the other tracks.
 | **Breath** | The lung pressure (cmH2O). |
 | **Pressed** | How tightly the vocal folds close. |
 | **Bright**, **Breathy**, **Rough**, **Fry** | Shape the sound of the vocal folds. |
-| **Whisper** | Turns the voicing off. |
+| **Whisper** | Turns the voicing off, in every mode: a whispered song, speech or hum. Its button is in the top bar of every mode's pages. |
 | **Ring**, **Twang** | Both narrow the tube just above the vocal folds; the larger of the two is used. |
 | **Tip Fwd**, **Tip Up** | Place the tongue tip; at their starting values it rests where the jaw and tongue body put it. |
 | A step's **Note** | The pitch of its hum (`m`); other sounds have no pitch to set. |

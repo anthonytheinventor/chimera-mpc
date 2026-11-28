@@ -52,6 +52,23 @@ CHIMERA = os.path.abspath(os.path.join(SDK, "..", "chimera-vocal-synth"))
 sys.path.insert(0, os.path.join(SDK, "tools"))
 import gen_ui as G  # noqa: E402  (the SDK's generator: its JSON building blocks)
 
+PLUGIN_CPP = os.path.join(PROJECT, "src", "CHIMERAMPC.cpp")
+
+
+def cursor_steps(p):
+    """Cursor as the plugin makes it: a choice of kCursorEnd + 1 steps ("-N" .. "-1", "End").
+    host_sim lists no choices for a parameter with this many, so the skin would treat it as a
+    smooth knob and the data wheel would move it several characters a click; with the steps (in
+    the skin's replacementStrings) it moves one character a click."""
+    with open(PLUGIN_CPP, encoding="utf-8") as f:
+        m = re.search(r"constexpr int kCursorEnd = (\d+);", f.read())
+    if not m:
+        sys.exit("make_skin: kCursorEnd not found in " + PLUGIN_CPP)
+    end = int(m.group(1))
+    p.kind = "choice"
+    p.choices = ["End" if i == end else "-%d" % (end - i) for i in range(end + 1)]
+
+
 SKINS = os.path.join(PROJECT, "skins")
 PREVIEW = os.path.join(PROJECT, "build", "preview")
 PARAMS = os.path.join(PROJECT, "build", "params.json")
@@ -145,7 +162,7 @@ SPEAK_GROUPS = [("SPEAK", ["Speech Rate", "Start Line", "Speech", "IPA"]), ("VOI
                 ("TONE", ["Breathy", "Rough", "Fry", "Ring"]), ("SHAPE", ["Jaw", "Lips Open", "Larynx", "Soft Palate"])]
 PAGES = [
     {"name": "SING", "fn": 0, "sub": 0, "right": "face", "sub_word": "SINGING", "now_next": "sing",
-     "preview_text": {"Now": "lo", "Next": "there"},
+     "preview_text": {"Now": "lo", "Next": "there"}, "chips": [("WHISPER", "Whisper", 116)],
      "groups": [("SONG", ["Vibrato", "Vib Rate", "Breathy", "Ring"]), ("VOICE", ["Breath", "Pressed", "Bright", "Glide"]),
                 ("TONE", ["Rough", "Fry", "Twang", "False Folds"]), ("LYRICS", ["Lyrics", "Start Syl", "Restart", "Gain"])]},
     {"name": "PLAY", "fn": 1, "sub": 0, "right": "face", "sub_word": "MIDSAGITTAL", "readouts": True,
@@ -158,17 +175,17 @@ PAGES = [
                 ("MORE", ["Tongue Root", "Tip Curl", "Glide", "Vib Rate"]), ("VOICE", ["Pitch", "Breath", "Pressed", "Bright"])]},
     {"name": "SPEAK", "fn": 2, "sub": 0, "right": "face", "sub_word": "SPEAKING", "now_next": "speak",
      "preview": {"Mode": 2}, "preview_text": {"Now": "I am a voice made of air.", "Next": "Every sound comes from a sim\u2026"},
-     "chips": [("IPA", "IPA", 80)], "main": ("SPEAK", "Speak"), "groups": SPEAK_GROUPS},
+     "chips": [("IPA", "IPA", 80), ("WHISPER", "Whisper", 116)], "main": ("SPEAK", "Speak"), "groups": SPEAK_GROUPS},
     {"name": "SOUNDS", "fn": 2, "sub": 1, "right": "sounds",
-     "chips": [("IPA", "IPA", 80)], "main": ("SPEAK", "Speak"), "groups": SPEAK_GROUPS},
+     "chips": [("IPA", "IPA", 80), ("WHISPER", "Whisper", 116)], "main": ("SPEAK", "Speak"), "groups": SPEAK_GROUPS},
     {"name": "BEATBOX", "fn": 3, "sub": 0, "right": "face", "sub_word": "BEATBOX", "left": "steps",
-     "chips": [("MIC FX", "Mic FX", 96), ("FOLLOW", "Follow Host", 104)], "main": ("PLAY BEAT", "Play Beat")},
+     "chips": [("MIC FX", "Mic FX", 96), ("FOLLOW", "Follow Host", 104), ("WHISPER", "Whisper", 116)], "main": ("PLAY BEAT", "Play Beat")},
     {"name": "KIT", "fn": 3, "sub": 1, "right": "pads",
-     "chips": [("MIC FX", "Mic FX", 96), ("FOLLOW", "Follow Host", 104)], "main": ("PLAY BEAT", "Play Beat"),
+     "chips": [("MIC FX", "Mic FX", 96), ("FOLLOW", "Follow Host", 104), ("WHISPER", "Whisper", 116)], "main": ("PLAY BEAT", "Play Beat"),
      "groups": [("BEAT", ["Beat", "Tempo", "Swing", "Mic FX"]), ("HUM VOICE", ["Breath", "Pressed", "Bright", "Glide"]),
                 ("TRANSPORT", ["Follow Host", "Play Beat", "Gain", "Pad 1 Note"]), ("", [None, None, None, None])]},
     {"name": "NOTES", "fn": 3, "sub": 2, "right": "face", "sub_word": "HUM NOTES", "left": "notes", "preview": "hum bass",
-     "chips": [("MIC FX", "Mic FX", 96), ("FOLLOW", "Follow Host", 104)], "main": ("PLAY BEAT", "Play Beat")},
+     "chips": [("MIC FX", "Mic FX", 96), ("FOLLOW", "Follow Host", 104), ("WHISPER", "Whisper", 116)], "main": ("PLAY BEAT", "Play Beat")},
     {"name": "WORDS", "fn": 4, "sub": 0, "left": "words", "main": ("SPEAK", "Speak"), "caption": "SAYS THE NEXT LINE"},
     {"name": "BODY", "fn": 5, "sub": 0, "right": "face", "sub_word": "MIDSAGITTAL", "credit": True, "body_chips": True,
      "groups": [("BODY", ["Body", "Female", "Child", "Gain"]), ("SETUP", ["MPE", "Restart", "Whisper", "Breathe"]),
@@ -1394,10 +1411,12 @@ def words_block(b, ch):
         def row(handle):
             lab = label_data("Value", argb(INK), 42.0, "left verticallyCentred")
             return G.Obj([(k, handle if k == "handleName" else v) for k, v in lab])
-        return G.component_definition([G.action("Mouse Down", "Q-Link", "Data", "")], [
+        d = G.component_definition([G.action("Mouse Down", "Q-Link", "Data", "")], [
             focus_entry(BLUE, bw, bh),
             G.entry("row 1", "Label", row("Text"), rect_str(12, 2, bw - 24, 50), "No", "Show", "Always"),
             G.entry("row 2", "Label", row("Text2"), rect_str(12, 52, bw - 24, 50), "No", "Show", "Always")], "00000000")
+        # the data wheel's fine step here too (one character a click, with or without Shift)
+        return G.Obj([(k, True if k == "disableCoarseDataWheel" else v) for k, v in d])
     dn = b.need("chimTextBox", box_def)
     ch.append(G.entry("text box", dn, G.obj(("version", 1), ("handleName", "Data")), rect_str(580, TOP + 28, bw, bh),
                       "Yes", "Show", "Always", remap=[("Data", cursor.handle), ("Text", typed.handle), ("Text2", typed2.handle)]))
@@ -1644,6 +1663,7 @@ def main():
             sys.exit("make_skin: %s not found" % f)
     plist = G.load_params(PARAMS)
     params = {p.name: p for p in plist}
+    cursor_steps(params["Cursor"])
     with open(PARAMS, encoding="utf-8") as f:
         raw = {p["name"]: p for p in json.load(f)["params"]}
     units = {n: UNIT_OVERRIDE.get(n, UNITS.get(raw[n].get("label", ""), raw[n].get("label", "").upper())) for n in raw}
