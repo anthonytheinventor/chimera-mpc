@@ -1178,6 +1178,7 @@ def face_screen(b, ch, page, face):
         cx, just = (SX + 16, "l") if FACE_LEFT else (SX + SW - 16, "r")
         b.cap(ch, cx, TOP + 470, "VOICE: CHIMERA", 12, QUIET, just, 0.1)
         b.cap(ch, cx, TOP + 490, "BY JAMESON HODGE (MIT)", 12, QUIET, just, 0.1)
+        b.cap(ch, cx, TOP + 516, "MPC PORT BY ANTHONYTHEINVENTOR", 12, QUIET, just, 0.1)
     if page.get("now_next"):
         now_next_block(b, ch, page["now_next"])
     if page.get("left") in ("steps", "notes"):
