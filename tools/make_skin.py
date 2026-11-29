@@ -118,6 +118,7 @@ FACE_LEFT = True                         # the head faces left, in toward the co
 MAIN_BTN = (12, 4, 150, 40)              # the page's main button (amber)
 PAGE_CHIPS_X = 170                       # the page's own chips start here
 MODE_CHIPS = [("SING", 552, 104), ("PLAY", 664, 104), ("SPEAK", 776, 104), ("BEATBOX", 888, 128)]
+HQ_CHIP = (1024, 72)                     # HQ on every page, right of the mode chips, in red: a quality switch, not a mode
 
 
 # --------------------------------------------------------------------------------------------
@@ -192,7 +193,7 @@ PAGES = [
     {"name": "WORDS", "fn": 4, "sub": 0, "left": "words", "main": ("SPEAK", "Speak"), "caption": "SAYS THE NEXT LINE"},
     {"name": "BODY", "fn": 5, "sub": 0, "right": "face", "sub_word": "MIDSAGITTAL", "credit": True, "body_chips": True,
      "groups": [("BODY", ["Body", "Female", "Child", "Gain"]), ("SETUP", ["MPE", "Restart", "Whisper", "Breathe"]),
-                ("QUALITY", ["HQ", None, None, None]), ("", [None, None, None, None])]},
+                ("", [None, None, None, None]), ("", [None, None, None, None])]},
 ]
 WORDS_ROW = ["Type Into", "Type Slot", "Speech Rate", "Start Line"]
 BIPOLAR = {"Larynx", "Tongue Root"}
@@ -855,12 +856,14 @@ def outline_button(w, h, color, text, px, path=None, track=0.13):
     return ink.rgba()
 
 
-def chip_files(text, w, h=40, path=None, px=15):
-    """a square chip: on = solid blue, dark text; off = blue outline, blue text"""
+def chip_files(text, w, h=40, path=None, px=15, color=BLUE):
+    """a square chip: on = solid (blue unless said), dark text; off = outline and text in that color"""
     names = []
     for on in (True, False):
-        img = solid_button(w, h, BLUE, text, px, path) if on else outline_button(w, h, BLUE, text, px, path)
+        img = solid_button(w, h, color, text, px, path) if on else outline_button(w, h, color, text, px, path)
         tag = slug(text) if all(ord(c) < 128 for c in text) else "u%s" % "".join("%04x" % ord(c) for c in text)
+        if color != BLUE:
+            tag += "_%02x%02x%02x" % color
         names.append(put("chip_%s_%d_%s.png" % (tag, w, "on" if on else "off"), img))
     return names
 
@@ -1115,6 +1118,8 @@ def top_bar(b, ch, page):
     for k, (text, mx, w) in enumerate(MODE_CHIPS):
         on, off = chip_files(text, w, px=16)
         b.button(ch, p, on, off, k, len(p.choices), mx, 4)
+    on, off = chip_files("HQ", HQ_CHIP[1], px=16, color=RED)
+    b.button(ch, params["HQ"], on, off, 1, 1, HQ_CHIP[0], 4, name="chip HQ")
     b.cap(ch, W - 16, 12, "CHIMERA", 24, BLUE, "r", 0.28)
 
 

@@ -918,6 +918,59 @@
                     }
                 },
                 {
+                    "key": "chimButton chip_hq_ff5d40_72_on.png chip_hq_ff5d40_72_off.png 1 1",
+                    "value": {
+                        "version": 2,
+                        "actions": [],
+                        "backgroundData": {
+                            "version": 1,
+                            "focussed": {
+                                "version": 1,
+                                "colour": "00000000",
+                                "image": ""
+                            },
+                            "unfocussed": {
+                                "version": 1,
+                                "colour": "00000000",
+                                "image": ""
+                            }
+                        },
+                        "ignoreMousePresses": false,
+                        "disableCoarseDataWheel": false,
+                        "componentsData": [
+                            {
+                                "version": 2,
+                                "componentData": {
+                                    "version": 1,
+                                    "name": "b",
+                                    "type": "Button",
+                                    "data": {
+                                        "version": 2,
+                                        "onImage": "chip_hq_ff5d40_72_on.png",
+                                        "offImage": "chip_hq_ff5d40_72_off.png",
+                                        "buttonId": 1,
+                                        "numButtonsInGroup": 1,
+                                        "handleName": "Data",
+                                        "gestureBehaviour": "Instant"
+                                    }
+                                },
+                                "handle remapping": {
+                                    "version": 1,
+                                    "map": []
+                                },
+                                "bounds": {
+                                    "version": 1,
+                                    "acceptsHWFocus": "No",
+                                    "showWhenDataModelInvalid": "Show",
+                                    "whenVisible": "Always",
+                                    "boundsType": "Absolute",
+                                    "bounds": "0 0 72 40"
+                                }
+                            }
+                        ]
+                    }
+                },
+                {
                     "key": "chimKnob full 160 134 1 knob overlay bipolar",
                     "value": {
                         "version": 2,
@@ -15751,6 +15804,35 @@
                             "version": 2,
                             "componentData": {
                                 "version": 1,
+                                "name": "chip HQ",
+                                "type": "chimButton chip_hq_ff5d40_72_on.png chip_hq_ff5d40_72_off.png 1 1",
+                                "data": {
+                                    "version": 1,
+                                    "handleName": "Data"
+                                }
+                            },
+                            "handle remapping": {
+                                "version": 1,
+                                "map": [
+                                    {
+                                        "key": "Data",
+                                        "value": "Parameter 136"
+                                    }
+                                ]
+                            },
+                            "bounds": {
+                                "version": 1,
+                                "acceptsHWFocus": "No",
+                                "showWhenDataModelInvalid": "Hide",
+                                "whenVisible": "Always",
+                                "boundsType": "Absolute",
+                                "bounds": "1024 4 72 40"
+                            }
+                        },
+                        {
+                            "version": 2,
+                            "componentData": {
+                                "version": 1,
                                 "name": "cap CHIMERA",
                                 "type": "Image",
                                 "data": {
@@ -18740,6 +18822,35 @@
                             "version": 2,
                             "componentData": {
                                 "version": 1,
+                                "name": "chip HQ",
+                                "type": "chimButton chip_hq_ff5d40_72_on.png chip_hq_ff5d40_72_off.png 1 1",
+                                "data": {
+                                    "version": 1,
+                                    "handleName": "Data"
+                                }
+                            },
+                            "handle remapping": {
+                                "version": 1,
+                                "map": [
+                                    {
+                                        "key": "Data",
+                                        "value": "Parameter 136"
+                                    }
+                                ]
+                            },
+                            "bounds": {
+                                "version": 1,
+                                "acceptsHWFocus": "No",
+                                "showWhenDataModelInvalid": "Hide",
+                                "whenVisible": "Always",
+                                "boundsType": "Absolute",
+                                "bounds": "1024 4 72 40"
+                            }
+                        },
+                        {
+                            "version": 2,
+                            "componentData": {
+                                "version": 1,
                                 "name": "cap CHIMERA",
                                 "type": "Image",
                                 "data": {
@@ -21537,6 +21648,35 @@
                                 "whenVisible": "Always",
                                 "boundsType": "Absolute",
                                 "bounds": "888 4 128 40"
+                            }
+                        },
+                        {
+                            "version": 2,
+                            "componentData": {
+                                "version": 1,
+                                "name": "chip HQ",
+                                "type": "chimButton chip_hq_ff5d40_72_on.png chip_hq_ff5d40_72_off.png 1 1",
+                                "data": {
+                                    "version": 1,
+                                    "handleName": "Data"
+                                }
+                            },
+                            "handle remapping": {
+                                "version": 1,
+                                "map": [
+                                    {
+                                        "key": "Data",
+                                        "value": "Parameter 136"
+                                    }
+                                ]
+                            },
+                            "bounds": {
+                                "version": 1,
+                                "acceptsHWFocus": "No",
+                                "showWhenDataModelInvalid": "Hide",
+                                "whenVisible": "Always",
+                                "boundsType": "Absolute",
+                                "bounds": "1024 4 72 40"
                             }
                         },
                         {
@@ -24441,6 +24581,35 @@
                                 "whenVisible": "Always",
                                 "boundsType": "Absolute",
                                 "bounds": "888 4 128 40"
+                            }
+                        },
+                        {
+                            "version": 2,
+                            "componentData": {
+                                "version": 1,
+                                "name": "chip HQ",
+                                "type": "chimButton chip_hq_ff5d40_72_on.png chip_hq_ff5d40_72_off.png 1 1",
+                                "data": {
+                                    "version": 1,
+                                    "handleName": "Data"
+                                }
+                            },
+                            "handle remapping": {
+                                "version": 1,
+                                "map": [
+                                    {
+                                        "key": "Data",
+                                        "value": "Parameter 136"
+                                    }
+                                ]
+                            },
+                            "bounds": {
+                                "version": 1,
+                                "acceptsHWFocus": "No",
+                                "showWhenDataModelInvalid": "Hide",
+                                "whenVisible": "Always",
+                                "boundsType": "Absolute",
+                                "bounds": "1024 4 72 40"
                             }
                         },
                         {
@@ -28270,6 +28439,35 @@
                                 "whenVisible": "Always",
                                 "boundsType": "Absolute",
                                 "bounds": "888 4 128 40"
+                            }
+                        },
+                        {
+                            "version": 2,
+                            "componentData": {
+                                "version": 1,
+                                "name": "chip HQ",
+                                "type": "chimButton chip_hq_ff5d40_72_on.png chip_hq_ff5d40_72_off.png 1 1",
+                                "data": {
+                                    "version": 1,
+                                    "handleName": "Data"
+                                }
+                            },
+                            "handle remapping": {
+                                "version": 1,
+                                "map": [
+                                    {
+                                        "key": "Data",
+                                        "value": "Parameter 136"
+                                    }
+                                ]
+                            },
+                            "bounds": {
+                                "version": 1,
+                                "acceptsHWFocus": "No",
+                                "showWhenDataModelInvalid": "Hide",
+                                "whenVisible": "Always",
+                                "boundsType": "Absolute",
+                                "bounds": "1024 4 72 40"
                             }
                         },
                         {
@@ -32544,6 +32742,35 @@
                             "version": 2,
                             "componentData": {
                                 "version": 1,
+                                "name": "chip HQ",
+                                "type": "chimButton chip_hq_ff5d40_72_on.png chip_hq_ff5d40_72_off.png 1 1",
+                                "data": {
+                                    "version": 1,
+                                    "handleName": "Data"
+                                }
+                            },
+                            "handle remapping": {
+                                "version": 1,
+                                "map": [
+                                    {
+                                        "key": "Data",
+                                        "value": "Parameter 136"
+                                    }
+                                ]
+                            },
+                            "bounds": {
+                                "version": 1,
+                                "acceptsHWFocus": "No",
+                                "showWhenDataModelInvalid": "Hide",
+                                "whenVisible": "Always",
+                                "boundsType": "Absolute",
+                                "bounds": "1024 4 72 40"
+                            }
+                        },
+                        {
+                            "version": 2,
+                            "componentData": {
+                                "version": 1,
                                 "name": "cap CHIMERA",
                                 "type": "Image",
                                 "data": {
@@ -35187,6 +35414,35 @@
                                 "whenVisible": "Always",
                                 "boundsType": "Absolute",
                                 "bounds": "888 4 128 40"
+                            }
+                        },
+                        {
+                            "version": 2,
+                            "componentData": {
+                                "version": 1,
+                                "name": "chip HQ",
+                                "type": "chimButton chip_hq_ff5d40_72_on.png chip_hq_ff5d40_72_off.png 1 1",
+                                "data": {
+                                    "version": 1,
+                                    "handleName": "Data"
+                                }
+                            },
+                            "handle remapping": {
+                                "version": 1,
+                                "map": [
+                                    {
+                                        "key": "Data",
+                                        "value": "Parameter 136"
+                                    }
+                                ]
+                            },
+                            "bounds": {
+                                "version": 1,
+                                "acceptsHWFocus": "No",
+                                "showWhenDataModelInvalid": "Hide",
+                                "whenVisible": "Always",
+                                "boundsType": "Absolute",
+                                "bounds": "1024 4 72 40"
                             }
                         },
                         {
@@ -41843,6 +42099,35 @@
                             "version": 2,
                             "componentData": {
                                 "version": 1,
+                                "name": "chip HQ",
+                                "type": "chimButton chip_hq_ff5d40_72_on.png chip_hq_ff5d40_72_off.png 1 1",
+                                "data": {
+                                    "version": 1,
+                                    "handleName": "Data"
+                                }
+                            },
+                            "handle remapping": {
+                                "version": 1,
+                                "map": [
+                                    {
+                                        "key": "Data",
+                                        "value": "Parameter 136"
+                                    }
+                                ]
+                            },
+                            "bounds": {
+                                "version": 1,
+                                "acceptsHWFocus": "No",
+                                "showWhenDataModelInvalid": "Hide",
+                                "whenVisible": "Always",
+                                "boundsType": "Absolute",
+                                "bounds": "1024 4 72 40"
+                            }
+                        },
+                        {
+                            "version": 2,
+                            "componentData": {
+                                "version": 1,
                                 "name": "cap CHIMERA",
                                 "type": "Image",
                                 "data": {
@@ -44625,6 +44910,35 @@
                             "version": 2,
                             "componentData": {
                                 "version": 1,
+                                "name": "chip HQ",
+                                "type": "chimButton chip_hq_ff5d40_72_on.png chip_hq_ff5d40_72_off.png 1 1",
+                                "data": {
+                                    "version": 1,
+                                    "handleName": "Data"
+                                }
+                            },
+                            "handle remapping": {
+                                "version": 1,
+                                "map": [
+                                    {
+                                        "key": "Data",
+                                        "value": "Parameter 136"
+                                    }
+                                ]
+                            },
+                            "bounds": {
+                                "version": 1,
+                                "acceptsHWFocus": "No",
+                                "showWhenDataModelInvalid": "Hide",
+                                "whenVisible": "Always",
+                                "boundsType": "Absolute",
+                                "bounds": "1024 4 72 40"
+                            }
+                        },
+                        {
+                            "version": 2,
+                            "componentData": {
+                                "version": 1,
                                 "name": "cap CHIMERA",
                                 "type": "Image",
                                 "data": {
@@ -46215,217 +46529,6 @@
                             "version": 2,
                             "componentData": {
                                 "version": 1,
-                                "name": "edge",
-                                "type": "Image",
-                                "data": {
-                                    "version": 2,
-                                    "imageType": "Regular",
-                                    "colour": "0",
-                                    "image": "px_133954.png"
-                                }
-                            },
-                            "handle remapping": {
-                                "version": 1,
-                                "map": []
-                            },
-                            "bounds": {
-                                "version": 1,
-                                "acceptsHWFocus": "No",
-                                "showWhenDataModelInvalid": "Show",
-                                "whenVisible": "Always",
-                                "boundsType": "Absolute",
-                                "bounds": "344 52 160 1"
-                            }
-                        },
-                        {
-                            "version": 2,
-                            "componentData": {
-                                "version": 1,
-                                "name": "edge",
-                                "type": "Image",
-                                "data": {
-                                    "version": 2,
-                                    "imageType": "Regular",
-                                    "colour": "0",
-                                    "image": "px_133954.png"
-                                }
-                            },
-                            "handle remapping": {
-                                "version": 1,
-                                "map": []
-                            },
-                            "bounds": {
-                                "version": 1,
-                                "acceptsHWFocus": "No",
-                                "showWhenDataModelInvalid": "Show",
-                                "whenVisible": "Always",
-                                "boundsType": "Absolute",
-                                "bounds": "344 621 160 1"
-                            }
-                        },
-                        {
-                            "version": 2,
-                            "componentData": {
-                                "version": 1,
-                                "name": "edge",
-                                "type": "Image",
-                                "data": {
-                                    "version": 2,
-                                    "imageType": "Regular",
-                                    "colour": "0",
-                                    "image": "px_133954.png"
-                                }
-                            },
-                            "handle remapping": {
-                                "version": 1,
-                                "map": []
-                            },
-                            "bounds": {
-                                "version": 1,
-                                "acceptsHWFocus": "No",
-                                "showWhenDataModelInvalid": "Show",
-                                "whenVisible": "Always",
-                                "boundsType": "Absolute",
-                                "bounds": "344 52 1 570"
-                            }
-                        },
-                        {
-                            "version": 2,
-                            "componentData": {
-                                "version": 1,
-                                "name": "edge",
-                                "type": "Image",
-                                "data": {
-                                    "version": 2,
-                                    "imageType": "Regular",
-                                    "colour": "0",
-                                    "image": "px_133954.png"
-                                }
-                            },
-                            "handle remapping": {
-                                "version": 1,
-                                "map": []
-                            },
-                            "bounds": {
-                                "version": 1,
-                                "acceptsHWFocus": "No",
-                                "showWhenDataModelInvalid": "Show",
-                                "whenVisible": "Always",
-                                "boundsType": "Absolute",
-                                "bounds": "503 52 1 570"
-                            }
-                        },
-                        {
-                            "version": 2,
-                            "componentData": {
-                                "version": 1,
-                                "name": "cap QUALITY",
-                                "type": "Image",
-                                "data": {
-                                    "version": 2,
-                                    "imageType": "Regular",
-                                    "colour": "0",
-                                    "image": "t_cap_895551.png"
-                                }
-                            },
-                            "handle remapping": {
-                                "version": 1,
-                                "map": []
-                            },
-                            "bounds": {
-                                "version": 1,
-                                "acceptsHWFocus": "No",
-                                "showWhenDataModelInvalid": "Show",
-                                "whenVisible": "Always",
-                                "boundsType": "Absolute",
-                                "bounds": "387 54 72 25"
-                            }
-                        },
-                        {
-                            "version": 2,
-                            "componentData": {
-                                "version": 1,
-                                "name": "rule",
-                                "type": "Image",
-                                "data": {
-                                    "version": 2,
-                                    "imageType": "Regular",
-                                    "colour": "0",
-                                    "image": "px_133954.png"
-                                }
-                            },
-                            "handle remapping": {
-                                "version": 1,
-                                "map": []
-                            },
-                            "bounds": {
-                                "version": 1,
-                                "acceptsHWFocus": "No",
-                                "showWhenDataModelInvalid": "Show",
-                                "whenVisible": "Always",
-                                "boundsType": "Absolute",
-                                "bounds": "354 79 140 1"
-                            }
-                        },
-                        {
-                            "version": 2,
-                            "componentData": {
-                                "version": 1,
-                                "name": "cap HQ",
-                                "type": "Image",
-                                "data": {
-                                    "version": 2,
-                                    "imageType": "Regular",
-                                    "colour": "0",
-                                    "image": "t_cap_0fea47.png"
-                                }
-                            },
-                            "handle remapping": {
-                                "version": 1,
-                                "map": []
-                            },
-                            "bounds": {
-                                "version": 1,
-                                "acceptsHWFocus": "No",
-                                "showWhenDataModelInvalid": "Show",
-                                "whenVisible": "Always",
-                                "boundsType": "Absolute",
-                                "bounds": "407 85 34 25"
-                            }
-                        },
-                        {
-                            "version": 2,
-                            "componentData": {
-                                "version": 1,
-                                "name": "HQ",
-                                "type": "chimToggle full 160 134 0",
-                                "data": {
-                                    "version": 1,
-                                    "handleName": "Data"
-                                }
-                            },
-                            "handle remapping": {
-                                "version": 1,
-                                "map": [
-                                    {
-                                        "key": "Data",
-                                        "value": "Parameter 136"
-                                    }
-                                ]
-                            },
-                            "bounds": {
-                                "version": 1,
-                                "acceptsHWFocus": "Yes",
-                                "showWhenDataModelInvalid": "Hide",
-                                "whenVisible": "Always",
-                                "boundsType": "Absolute",
-                                "bounds": "344 86 160 134"
-                            }
-                        },
-                        {
-                            "version": 2,
-                            "componentData": {
-                                "version": 1,
                                 "name": "Body 0",
                                 "type": "chimButton chip_male_104_on.png chip_male_104_off.png 0 4",
                                 "data": {
@@ -46658,6 +46761,35 @@
                             "version": 2,
                             "componentData": {
                                 "version": 1,
+                                "name": "chip HQ",
+                                "type": "chimButton chip_hq_ff5d40_72_on.png chip_hq_ff5d40_72_off.png 1 1",
+                                "data": {
+                                    "version": 1,
+                                    "handleName": "Data"
+                                }
+                            },
+                            "handle remapping": {
+                                "version": 1,
+                                "map": [
+                                    {
+                                        "key": "Data",
+                                        "value": "Parameter 136"
+                                    }
+                                ]
+                            },
+                            "bounds": {
+                                "version": 1,
+                                "acceptsHWFocus": "No",
+                                "showWhenDataModelInvalid": "Hide",
+                                "whenVisible": "Always",
+                                "boundsType": "Absolute",
+                                "bounds": "1024 4 72 40"
+                            }
+                        },
+                        {
+                            "version": 2,
+                            "componentData": {
+                                "version": 1,
                                 "name": "cap CHIMERA",
                                 "type": "Image",
                                 "data": {
@@ -46685,7 +46817,7 @@
                 "qlinkBoundsData": [
                     "10 50 164 574",
                     "176 50 164 574",
-                    "342 50 164 574",
+                    "0 0 0 0",
                     "0 0 0 0"
                 ]
             }
