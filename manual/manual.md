@@ -183,13 +183,14 @@ The pages sit under the MPC's function keys, as tabs. Press a key to open its pa
 | **KIT** | the beat's settings, the hum voice and ten pads to tap |
 | **NOTES** | each square's hum note and accent |
 | **WORDS** | the touch-screen keyboard for your own lyrics and lines |
-| **BODY** | the body, the setup switches and HQ |
+| **BODY** | the body and the setup switches |
 
 ## The top bar
 
 - **The main button**, at the top left in amber, is the page's main action: **BREATHE** on PLAY and VOWEL, **SPEAK** on SPEAK, SOUNDS and WORDS, **PLAY BEAT** on BEATBOX, KIT and NOTES.
 - **The page's chips** follow it: **WHISPER** on every mode's pages, **IPA** on SPEAK and SOUNDS, **MIC FX** and **FOLLOW** on the Beatbox pages. On BODY, the four body chips take their place.
 - **The mode chips**, SING, PLAY, SPEAK and BEATBOX, switch the mode from any page. The lit chip is the mode playing. Switching modes leaves the page where it is.
+- **HQ**, the red chip right of the mode chips, switches HQ from any page.
 - **CHIMERA** at the top right is the wordmark.
 
 A button that is on is solid. Off, it is an outline.
@@ -516,14 +517,14 @@ epigraph: Who sings, and how finely CHIMERA simulates the air.
 
 CHIMERA MPC's standard voice runs the airway at the sample rate, with tone filters that match the sound of CHIMERA's desktop plugin. From 4 to 16 kHz, its spectrum comes within 2 dB of the desktop's on average. Beatbox uses a darker tone, which keeps clicks out of its hits.
 
-**HQ** runs the airway at twice the sample rate (2× oversampling), as the desktop plugin does. From 4 to 16 kHz, it comes within 0.1 dB of the desktop's spectrum on average. HQ is on the BODY page, off by default.
+**HQ** runs the airway at twice the sample rate (2× oversampling), as the desktop plugin does. From 4 to 16 kHz, it comes within 0.1 dB of the desktop's spectrum on average. The red **HQ** chip in the top bar switches it from any page. It is off by default.
 
 ## Setup switches
 
 The BODY page also holds the setup switches: **Whisper**, **Breathe**, **Restart** and **MPE**.
 
 ::: page BODY
-epigraph: The body, the setup switches and HQ.
+epigraph: The body and the setup switches.
 :::
 
 [[controls BODY]]

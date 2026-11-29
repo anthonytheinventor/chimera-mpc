@@ -260,6 +260,8 @@ def page_model(d, page, pi):
         add("param", "Body", 12 + 4 * 112 - 10, 24, "Body chips")
     mx, mw = mk.MODE_CHIPS[-1][1], mk.MODE_CHIPS[-1][2]
     add("param", "Mode", mx + mw - 2, 24, "Mode chips")
+    hx, hw = mk.HQ_CHIP
+    add("param", "HQ", hx + hw - 2, 24, "HQ chip")
     left, right = page.get("left"), page.get("right")
     if left == "steps":
         add("param", "Step", mk.GRID_X + 160 - 18, T + 18, "The sixteen squares")

@@ -248,7 +248,7 @@ profile.
 | **KIT**<br><sub>press BEATBOX again</sub> | **BEAT** Beat · Tempo · Swing · Mic FX<br>**HUM VOICE** Breath · Pressed · Bright · Glide<br>**TRANSPORT** Follow Host · Play Beat · Gain · Pad 1 Note | the ten pads |
 | **NOTES**<br><sub>press BEATBOX a third time</sub> | each square's Note and an Accent button, laid out as the MPC's pads | the vocal tract, the beat's name and tempo |
 | **WORDS**<br><sub>function key 5</sub> | one row: Type Into · Type Slot · Speech Rate · Start Line | the text being typed, with a full-width keyboard below |
-| **BODY**<br><sub>function key 6</sub> | **BODY** Body · Female · Child · Gain<br>**SETUP** MPE · Restart · Whisper · Breathe<br>**QUALITY** HQ | the vocal tract and the credit; the body chips are in the top bar |
+| **BODY**<br><sub>function key 6</sub> | **BODY** Body · Female · Child · Gain<br>**SETUP** MPE · Restart · Whisper · Breathe | the vocal tract and the credit; the body chips are in the top bar |
 
 ## Bodies and presets
 
@@ -305,7 +305,7 @@ with the other tracks.
 | **Breath** | The lung pressure (cmH2O). |
 | **Pressed** | How tightly the vocal folds close. |
 | **Bright**, **Breathy**, **Rough**, **Fry** | Shape the sound of the vocal folds. |
-| **HQ** | Runs the voice at 2x oversampling, as CHIMERA's desktop plugin does, instead of the MPC's tone filters (see [Made to fit a 32-bit MPC](#made-to-fit-a-32-bit-mpc)). Off by default. It takes about twice the CPU, and a moment to switch: the voice playing carries on until the new one is ready. |
+| **HQ** | Runs the voice at 2x oversampling, as CHIMERA's desktop plugin does, instead of the MPC's tone filters (see [Made to fit a 32-bit MPC](#made-to-fit-a-32-bit-mpc)). Off by default. It takes about twice the CPU, and a moment to switch: the voice playing carries on until the new one is ready. Its red chip is in the top bar of every page. |
 | **Whisper** | Turns the voicing off, in every mode: a whispered song, speech or hum. Its button is in the top bar of every mode's pages. |
 | **Ring**, **Twang** | Both narrow the tube just above the vocal folds; the larger of the two is used. |
 | **Tip Fwd**, **Tip Up** | Place the tongue tip; at their starting values it rests where the jaw and tongue body put it. |
@@ -365,7 +365,7 @@ Measured on an MPC One+, speaking, as a share of a 128-frame block:
 | Before profile-guided optimization | 19 to 20 % (99th percentile 26 to 28 %) |
 | **Now** | **18.5 to 19.3 %** (99th percentile 25 to 27 %, idle 0.6 %) |
 
-**HQ** (on the BODY page, off by default) runs the airway at 2x, as the desktop plugin does, without the tone
+**HQ** (the red chip in the top bar, off by default) runs the airway at 2x, as the desktop plugin does, without the tone
 filters, keeping the cleanup for the shortcuts. Its spectrum from 4 to 16 kHz comes within 0.1 dB of the
 desktop's on average (with one small shelf at the top), for about twice the instructions of the standard voice
 (counted under an emulator).
