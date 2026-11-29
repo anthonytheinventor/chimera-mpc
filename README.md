@@ -441,6 +441,7 @@ It needs `rustup +nightly component add llvm-tools` and, in WSL, `gcc-arm-linux-
 | `build_chimera.py` | The build. |
 | `tools/make_skin.py` | Draws the screen (`skins/`, previews in `build/preview/`, including `face_*.png` check postures with the true outlines drawn over the layers) from the build's `build/params.json` and the vocal tract's outlines (`cargo run --release --example dump_face` in `engine/`, written to `build/face.json`). `ui.json` is no longer used once `skins/` exists. |
 | `tools/make_readme_images.py` | Draws `docs/images/`. |
+| `tools/make_manual.py` | Builds the user manual, `manual/CHIMERA-MPC-Manual.pdf`, from the text in `manual/` (needs Chrome or Edge to print it). |
 | `Content/lyrics.txt` | The eight lyrics lines. |
 | `Content/speech.txt` | The eight blocks of spoken lines. |
 | `Content/cmudict.txt.gz` | The CMU Pronouncing Dictionary. |

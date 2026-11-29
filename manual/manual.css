@@ -1,0 +1,202 @@
+/* manual.css - the look of the CHIMERA MPC user manual: the plugin's screen on paper.
+   Glowing outlines on black, CHIMERA's blues, the four Q-Link colors (green, red, pink, white),
+   amber for actions and timing, Hershey Simplex captions as on the screen, Roboto for reading.
+   A template: tools/make_manual.py fills the tokens in double braces from tools/make_skin.py's
+   palette, and embeds the Hershey font. Sizes are in mm and pt: the page prints as A4, and the
+   margins also fit US Letter. */
+
+@font-face { font-family: "Hershey"; src: url(data:font/otf;base64,{{hershey}}) format("opentype"); font-weight: 400 900; }
+
+@page {
+  size: A4;
+  margin: 17mm 16mm 20mm 16mm;
+  background-color: #000;
+  @bottom-left   { content: "{{footer_left}}"; font: 400 6.6pt Hershey, Roboto, sans-serif; letter-spacing: .2em; color: {{quiet}};
+                   background: linear-gradient(90deg, rgba(79, 182, 242, 0), rgba(79, 182, 242, .5)) 0 4.2mm / 100% .22mm no-repeat; }
+  @bottom-center { content: ""; background: linear-gradient(90deg, {{green}} 0 25%, {{red}} 25% 50%, {{pink}} 50% 75%, {{white}} 75%) 0 4.2mm / 100% .22mm no-repeat; }
+  @bottom-right  { content: counter(page); font: 400 10pt Hershey, Roboto, sans-serif; letter-spacing: .1em; color: {{blue}};
+                   background: linear-gradient(90deg, rgba(79, 182, 242, .5), rgba(79, 182, 242, 0)) 0 4.2mm / 100% .22mm no-repeat; }
+}
+@page full {
+  margin: 0;
+  background-color: #000;
+  @bottom-left { content: none; background: none; } @bottom-center { content: none; background: none; } @bottom-right { content: none; background: none; }
+}
+
+:root {
+  --bg: #000; --raised: #04090f; --panel: #03070c; --blue: {{blue}}; --blue-mid: {{blue_mid}}; --blue-dim: {{blue_dim}}; --frame: {{frame}};
+  --green: {{green}}; --red: {{red}}; --pink: {{pink}}; --white: {{white}}; --amber: {{amber}};
+  --ink: {{ink}}; --label: {{label}}; --quiet: {{quiet}}; --text: #cfe2ee; --soft: #93b9d2; --rule: #0e2233;
+}
+
+* { box-sizing: border-box; }
+html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+@media screen { html, body { background: #000; } }
+body { margin: 0; font: 400 9.8pt/1.52 Roboto, "Segoe UI", Arial, sans-serif; color: var(--text); }
+p { margin: 0 0 2.6mm; orphans: 3; widows: 3; }
+a { color: inherit; text-decoration: none; }
+a.ext { color: var(--blue); }
+strong { font-weight: 700; color: var(--ink); }
+em { color: var(--label); }
+code { font: 8.4pt Consolas, Menlo, monospace; background: #06121c; padding: .2mm 1mm; border-radius: .5mm; color: var(--amber); overflow-wrap: anywhere; }
+pre.file { font: 8.2pt/1.45 Consolas, Menlo, monospace; color: var(--label); background: var(--panel); border: .25mm solid var(--frame);
+           border-left: .9mm solid var(--blue-dim); padding: 3mm 4mm; margin: 2mm 0 4.5mm; white-space: pre-wrap; break-inside: avoid; }
+ul, ol { margin: 0 0 3mm; padding-left: 5.5mm; }
+li { margin-bottom: 1.4mm; break-inside: avoid; }
+ul li::marker { color: var(--blue); }
+ol li::marker { color: var(--amber); font-weight: 900; }
+.pr { font: 400 .9em Hershey, Roboto, sans-serif; letter-spacing: .12em; color: var(--ink); white-space: nowrap; }
+.pb { break-before: page; }
+.twocol { columns: 2; column-gap: 7mm; }
+.twocol > * { break-inside: avoid; }
+
+/* ---------------------------------------------------------------- headings */
+h2 { font: 400 12.5pt/1.2 Hershey, Roboto, sans-serif; letter-spacing: .22em; text-transform: uppercase; color: var(--blue);
+     text-shadow: 0 0 .9mm rgba(79, 182, 242, .55); margin: 7.5mm 0 3mm; display: flex; align-items: center; gap: 3.5mm;
+     break-after: avoid; break-inside: avoid; }
+h2::after { content: ""; flex: 1; height: .25mm; background: linear-gradient(90deg, var(--blue-mid), rgba(19, 57, 84, 0)); }
+h3 { font: 700 10.4pt Roboto, sans-serif; color: var(--ink); margin: 4.2mm 0 1.6mm; break-after: avoid; }
+section.chapter { break-before: page; }
+section.chapter > h2:first-of-type { margin-top: 1mm; }
+
+/* ---------------------------------------------------------------- chapter banner */
+.banner { position: relative; height: 40mm; margin: 0 0 6mm; break-inside: avoid; break-after: avoid; }
+.banner svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.banner .word { position: absolute; left: 8mm; top: 12.5mm; font: 400 23pt/1 Hershey, Roboto, sans-serif; letter-spacing: .2em; color: var(--ink);
+                text-transform: uppercase; white-space: nowrap; text-shadow: 0 0 1.4mm rgba(79, 182, 242, .75); }
+.banner .epi { position: absolute; left: 8.3mm; top: 24.5mm; width: 112mm; font: 300 10.3pt/1.3 Roboto, sans-serif; color: var(--label); }
+
+/* ---------------------------------------------------------------- cover */
+.cover { page: full; position: relative; width: 210mm; height: 297mm; overflow: hidden; background: #000; }
+.cover svg.scene { position: absolute; inset: 0; width: 210mm; height: 297mm; }
+.cover .kicker { position: absolute; left: 0; right: 0; top: 32.5mm; text-align: center; padding-left: .4em; font: 400 8pt Hershey, Roboto, sans-serif; letter-spacing: .4em; color: var(--quiet); }
+.cover .word { position: absolute; left: 0; right: 0; top: 44mm; text-align: center; font: 400 46pt/1 Hershey, Roboto, sans-serif; letter-spacing: .32em;
+               color: var(--ink); text-shadow: 0 0 2.4mm rgba(79, 182, 242, .9), 0 0 6mm rgba(79, 182, 242, .45); padding-left: .32em; }
+.cover .word span { display: block; margin-top: 4.5mm; font-size: 15pt; letter-spacing: 1.1em; padding-left: 1.1em; color: var(--blue); }
+.cover .line { position: absolute; left: 26mm; right: 26mm; top: 82mm; text-align: center; font: 300 12.5pt/1.4 Roboto, sans-serif; color: var(--ink); }
+.cover .sub { position: absolute; left: 26mm; right: 26mm; top: 96mm; text-align: center; font: 400 7.4pt/1.6 Hershey, Roboto, sans-serif;
+              letter-spacing: .26em; color: var(--quiet); text-transform: uppercase; }
+.cover .ver { position: absolute; left: 0; right: 0; bottom: 17mm; text-align: center; font: 400 7pt Hershey, Roboto, sans-serif; letter-spacing: .36em; color: var(--blue-mid); }
+
+/* ---------------------------------------------------------------- page opener (full bleed) */
+.opener { page: full; position: relative; width: 210mm; height: 297mm; overflow: hidden; background: #000; }
+.opener svg.scene { position: absolute; inset: 0; width: 210mm; height: 297mm; }
+.opener .word { position: absolute; left: 18.5mm; top: 28mm; font: 400 44pt/1 Hershey, Roboto, sans-serif; letter-spacing: .24em; color: var(--ink);
+                text-shadow: 0 0 2mm rgba(79, 182, 242, .85), 0 0 5mm rgba(79, 182, 242, .4); }
+.opener .epi { position: absolute; left: 19mm; top: 47mm; width: 172mm; font: 300 11.5pt/1.4 Roboto, sans-serif; color: var(--label); }
+.opener .shot { position: absolute; left: 19mm; top: 62mm; width: 172mm; }
+.opener .legend { position: absolute; left: 19mm; top: 153mm; width: 172mm; }
+.opener .legend .hint { font: 400 8.2pt/1.4 Roboto, sans-serif; color: var(--soft); margin: 0 0 3mm; }
+.lg-grid { display: grid; gap: 2.6mm; }
+.lg-grid.n4 { grid-template-columns: repeat(4, 1fr); }
+.lg-grid.n3 { grid-template-columns: repeat(3, 1fr); }
+.lg-grid.n1 { grid-template-columns: 1fr; }
+.lg-grid.n1 .lg-block { display: grid; grid-template-columns: repeat(4, 1fr); column-gap: 3mm; }
+.lg-grid.n1 .lg-head { grid-column: 1 / -1; }
+.lg-block { border: .25mm solid var(--frame); padding: 2.2mm 2.6mm .8mm; background: var(--panel); }
+.lg-head { font: 400 8pt Hershey, Roboto, sans-serif; letter-spacing: .18em; color: var(--blue); margin-bottom: 1.8mm; white-space: nowrap;
+           border-bottom: .2mm solid var(--frame); padding-bottom: 1.4mm; text-align: center; }
+.lg-cell { display: grid; grid-template-columns: 6mm 1fr auto; align-items: center; padding: .9mm 0; }
+.lg-cell .n { width: 4.6mm; height: 4.6mm; border-radius: 50%; background: var(--ink); color: #000; border: .45mm solid var(--blue);
+              font: 900 6.4pt/3.7mm Roboto, sans-serif; text-align: center; }
+.lg-cell .c { font: 400 6.6pt Hershey, Roboto, sans-serif; letter-spacing: .1em; white-space: nowrap; }
+.lg-cell .d { font: 400 7pt Roboto, sans-serif; color: var(--label); white-space: nowrap; padding-left: 1mm; }
+.s0 .n { border-color: var(--green); } .lg-cell.s0 .c { color: var(--green); }
+.s1 .n { border-color: var(--red); }   .lg-cell.s1 .c { color: var(--red); }
+.s2 .n { border-color: var(--pink); }  .lg-cell.s2 .c { color: var(--pink); }
+.s3 .n { border-color: var(--white); } .lg-cell.s3 .c { color: var(--white); }
+.lg-letters { margin-top: 3mm; display: grid; grid-template-columns: repeat(3, 1fr); gap: 1.4mm 4mm; }
+.lg-letter { display: grid; grid-template-columns: 6mm 1fr; align-items: center; font: 400 7.6pt Roboto, sans-serif; color: var(--label); }
+.lg-letter .l { width: 4.6mm; height: 4.6mm; border-radius: 50%; background: var(--amber); color: #000; font: 900 6.4pt/4.6mm Roboto, sans-serif; text-align: center; }
+
+/* ---------------------------------------------------------------- screenshots and figures */
+.shot { position: relative; line-height: 0; border: .25mm solid var(--frame); }
+.shot img { width: 100%; display: block; }
+.shot svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+figure { margin: 3mm 0 4.5mm; break-inside: avoid; }
+figure.fig svg { width: 100%; display: block; }
+figcaption { font: 400 8.2pt/1.4 Roboto, sans-serif; color: var(--soft); margin-top: 2.2mm; }
+.lbl { font: 400 2.3px/1.32 Roboto, sans-serif; color: var(--label); }
+.lbl.wide { font-size: 2.6px; }
+
+/* ---------------------------------------------------------------- one control */
+.blk { display: flex; align-items: center; gap: 3mm; margin: 6mm 0 .5mm; break-after: avoid; break-inside: avoid; }
+.blk .t { font: 400 10pt/1 Hershey, Roboto, sans-serif; letter-spacing: .22em; color: var(--blue); text-shadow: 0 0 .8mm rgba(79, 182, 242, .5); }
+.blk .r { flex: 1; height: .25mm; background: linear-gradient(90deg, var(--blue-mid), rgba(19, 57, 84, 0)); }
+.blk .q { font: 400 6.4pt Hershey, Roboto, sans-serif; letter-spacing: .2em; color: var(--quiet); }
+.blk.lt .t { color: var(--amber); text-shadow: 0 0 .8mm rgba(255, 179, 64, .45); }
+.blk.lt .r { background: linear-gradient(90deg, var(--amber), rgba(255, 179, 64, 0)); }
+.blk.seen .t { color: var(--quiet); text-shadow: none; }
+.ctl { display: grid; grid-template-columns: 56mm 1fr; column-gap: 6mm; padding: 2.8mm 0 2mm; border-bottom: .25mm solid var(--rule); break-inside: avoid; }
+.ctl .id { display: flex; gap: 2.4mm; align-items: center; }
+/* the ring is a border inside the circle (a shadow outside it gets clipped at the page margin in print) */
+.ctl .n { flex: none; width: 7.2mm; height: 7.2mm; margin-left: .3mm; border-radius: 50%; border: .55mm solid var(--blue); background: var(--ink); color: #000;
+          font: 900 8.4pt/6.1mm Roboto, sans-serif; text-align: center; }
+.ctl.lt .n { background: var(--amber); border-color: #000; }
+.ctl .cap { font: 400 10pt/1.2 Hershey, Roboto, sans-serif; color: var(--ink); letter-spacing: .14em; }
+.ctl.s0 .cap { color: var(--green); } .ctl.s1 .cap { color: var(--red); } .ctl.s2 .cap { color: var(--pink); } .ctl.s3 .cap { color: var(--white); }
+.ctl.lt .cap { color: var(--amber); }
+.ctl .ico { flex: none; margin-left: auto; width: 11mm; height: 7mm; }
+.ctl dl { margin: 2.4mm 0 0; display: grid; grid-template-columns: 15mm 1fr; row-gap: .7mm; font-size: 7.8pt; line-height: 1.3; }
+.ctl dt { font: 400 6pt/1.9 Hershey, Roboto, sans-serif; letter-spacing: .18em; color: var(--quiet); }
+.ctl dd { margin: 0; color: var(--soft); }
+.ctl dd.v { font-weight: 700; color: var(--ink); }
+.ctl .txt p { margin: 0 0 1.5mm; }
+.ctl .txt p.what { font-size: 9.7pt; color: var(--text); }
+.ctl .txt p.more { font-size: 9pt; padding-left: 15mm; text-indent: -15mm; }
+.ctl .txt ul { margin: -.4mm 0 1.6mm; padding-left: 4.2mm; }
+.ctl .txt ul li { margin: 0 0 .8mm; }
+.ctl .txt ul.what { font-size: 9.5pt; }
+.ctl .txt ul.more { font-size: 9pt; margin-left: 15mm; }
+.ctl .txt p.more .tag { display: inline-block; width: 15mm; text-indent: 0; font: 400 6.2pt Hershey, Roboto, sans-serif; letter-spacing: .18em; color: var(--amber); }
+table.seen { margin-top: 1mm; }
+table.seen td { padding: 1.3mm 2mm; vertical-align: middle; }
+table.seen td.b { width: 9mm; }
+table.seen .n { display: inline-block; width: 5.2mm; height: 5.2mm; border-radius: 50%; background: var(--ink); color: #000; border: .45mm solid var(--blue);
+                font: 900 6.8pt/4.3mm Roboto, sans-serif; text-align: center; }
+table.seen tr.lt .n { background: var(--amber); border-color: #000; line-height: 4.3mm; }
+table.seen td.cap { font: 400 7.6pt Hershey, Roboto, sans-serif; letter-spacing: .12em; color: var(--ink); width: 52mm; }
+table.seen tr.s0 td.cap { color: var(--green); } table.seen tr.s1 td.cap { color: var(--red); }
+table.seen tr.s2 td.cap { color: var(--pink); } table.seen tr.s3 td.cap { color: var(--white); } table.seen tr.lt td.cap { color: var(--amber); }
+table.seen td.w { color: var(--soft); font-size: 8pt; width: 34mm; }
+table.seen td.see { color: var(--label); font-size: 8pt; }
+table.seen td.see .pg { color: var(--blue); font-weight: 700; }
+
+/* ---------------------------------------------------------------- tables */
+table { width: 100%; border-collapse: collapse; margin: 3mm 0 5mm; font-size: 9pt; line-height: 1.4; }
+th { background: #061826; color: var(--blue); font: 400 6.6pt Hershey, Roboto, sans-serif; letter-spacing: .18em; text-align: left; padding: 1.8mm 2.4mm;
+     border-bottom: .3mm solid var(--blue-mid); }
+td { padding: 1.5mm 2.4mm; vertical-align: top; border-bottom: .25mm solid var(--rule); }
+tr { break-inside: avoid; }
+table.whole { break-inside: avoid; }
+tbody tr:nth-child(even) td { background: #030a11; }
+td:first-child { color: var(--ink); font-weight: 500; }
+table.programs td.no { font: 400 9pt Hershey, Roboto, sans-serif; color: var(--amber); width: 9mm; }
+table.programs td.name { font: 400 9pt Hershey, Roboto, sans-serif; letter-spacing: .14em; white-space: nowrap; width: 26mm; color: var(--ink); text-transform: uppercase; }
+table.programs .set { margin-top: 1.3mm; display: flex; flex-wrap: wrap; gap: .9mm 1.2mm; }
+table.programs .kv { font-size: 7.3pt; color: var(--label); background: #06121c; border: .2mm solid var(--frame); padding: .25mm 1.3mm; border-radius: .5mm; white-space: nowrap; }
+table.programs .kv b { font: 400 6pt Hershey, Roboto, sans-serif; letter-spacing: .12em; color: var(--quiet); margin-right: .8mm; }
+table.ql td.no { font: 400 7.6pt Hershey, Roboto, sans-serif; color: var(--quiet); width: 21mm; white-space: nowrap; letter-spacing: .1em; }
+table.ql td.cap { font: 400 8pt Hershey, Roboto, sans-serif; letter-spacing: .12em; white-space: nowrap; color: var(--ink); }
+.cols2 { break-inside: avoid; display: grid; grid-template-columns: 1fr 1fr; column-gap: 6mm; }
+.cols2 table { margin-top: 0; }
+
+/* ---------------------------------------------------------------- notes, steps, contents */
+.note { border-left: .9mm solid var(--blue); background: var(--raised); padding: 3mm 4mm 1.2mm; margin: 4mm 0 5mm; break-inside: avoid; }
+.note.tip { border-left-color: var(--amber); }
+.note .nt { font: 400 6.8pt Hershey, Roboto, sans-serif; letter-spacing: .22em; color: var(--blue); margin-bottom: 1.6mm; text-transform: uppercase; }
+.note.tip .nt { color: var(--amber); }
+.note p, .note li { font-size: 9.2pt; }
+.steps ol { counter-reset: s; list-style: none; padding-left: 0; }
+.steps ol li { counter-increment: s; position: relative; padding-left: 10mm; margin-bottom: 2.6mm; }
+.steps ol li::before { content: counter(s); position: absolute; left: 0; top: -.4mm; width: 6.4mm; height: 6.4mm;
+  border: .3mm solid var(--amber); color: var(--amber); font: 400 8.6pt/6mm Hershey, Roboto, sans-serif; text-align: center; }
+.toc { margin-top: 2mm; }
+.toc a { display: flex; align-items: baseline; gap: 3mm; padding: 1.55mm 0; border-bottom: .25mm solid var(--rule); break-inside: avoid; }
+.toc .num { flex: none; width: 8mm; font: 400 10.5pt Hershey, Roboto, sans-serif; color: var(--blue); }
+.toc a.page .num { color: var(--amber); text-align: center; }
+.toc .t { font: 400 9.6pt Hershey, Roboto, sans-serif; color: var(--ink); letter-spacing: .16em; text-transform: uppercase; white-space: nowrap; }
+.toc .w { font-size: 8.8pt; color: var(--soft); }
+.toc .dots { flex: 1; border-bottom: .3mm dotted #17324a; transform: translateY(-.9mm); min-width: 6mm; }
+.toc .p { font: 400 9.6pt Hershey, Roboto, sans-serif; color: var(--amber); min-width: 6mm; text-align: right; }
+.toc a.page .t { color: var(--label); font-size: 8.6pt; }
