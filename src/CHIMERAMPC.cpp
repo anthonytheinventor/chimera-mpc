@@ -744,6 +744,23 @@ private:
         out[0] = 0;
     }
 
+    // A label knob (Start Syl, Start Line) whose words changed while its value did not: the MPC
+    // redraws a knob's text only when its value moves, so this moves it by one step of a float
+    // (alternately up and down, away from the ends) and reports it. The label rounds to the
+    // nearest syllable or line, so the knob still names the same one, and the engine moves its
+    // cursor only when the syllable or line changes. seen[] takes the new value, so the move does
+    // not count as a knob sweep. (The helper thread's.)
+    void labelNudge(int index, bool& up, float* seen)
+    {
+        const float v = getNormalised(index);
+        if (v <= 0.0f) up = true;
+        else if (v >= 1.0f) up = false;
+        setNormalised(index, std::nextafter(v, up ? 1.0f : 0.0f));
+        up = !up;
+        seen[index] = get(index);
+        notifyHostParameterChanged(index);
+    }
+
     // The helper thread: every 50 ms it moves the face's display parameters to what the voice is
     // doing and reports the ones that changed, so the screen's film strips follow. While a
     // setting is moving (a Q-Link, the screen, the data wheel) it writes them without reporting
@@ -777,6 +794,8 @@ private:
         int shownNote = -1;
         int lastNowNext = -1;
         uint32_t lastLabels = 0;
+        int lastLyricsSlot = -1, lastSpeechSlot = -1;
+        bool sylUp = true, lineUp = true;
         uint32_t lastProcessed = 0;
         for (;;)
         {
@@ -802,6 +821,10 @@ private:
                 // now count as seen, so values the host set while opening are not a knob sweep
                 ++warmLooks;
                 for (int i = 0; i < kNumParams; ++i) seen[i] = get(i);
+                // the host read the labels as it opened the plugin: only later changes redraw them
+                lastLabels = cm_texts_label_generation(texts_);
+                lastLyricsSlot = getInt(kLyrics);
+                lastSpeechSlot = getInt(kSpeech);
                 continue;
             }
 
@@ -892,14 +915,20 @@ private:
                 setNormalised(kNext, (float)nowNext / 1023.0f);
                 notifyHostParameterChanged(kNext);
             }
-            // the Start Syl and Start Line labels: read again once a slot is planned again (typed),
-            // held while a setting moves
+            // the Start Syl and Start Line labels name a syllable or line of their slot: redrawn
+            // once another slot is picked (Lyrics, Speech) or a slot is planned again (typed), and
+            // held while a setting moves. The MPC redraws a knob's text only when its value moves,
+            // so the knob moves by the smallest step there is (labelNudge), which lands on the same
+            // syllable or line
             const uint32_t labels = cm_texts_label_generation(texts_);
-            if (labels != lastLabels && knobLooks == 0)
+            const int lyricsSlot = getInt(kLyrics), speechSlot = getInt(kSpeech);
+            if (knobLooks == 0 && (labels != lastLabels || lyricsSlot != lastLyricsSlot || speechSlot != lastSpeechSlot))
             {
+                if (labels != lastLabels || lyricsSlot != lastLyricsSlot) labelNudge(kStartSyl, sylUp, seen);
+                if (labels != lastLabels || speechSlot != lastSpeechSlot) labelNudge(kStartLine, lineUp, seen);
                 lastLabels = labels;
-                notifyHostParameterChanged(kStartSyl);
-                notifyHostParameterChanged(kStartLine);
+                lastLyricsSlot = lyricsSlot;
+                lastSpeechSlot = speechSlot;
             }
             // Learn's result, at once (it is not a knob sweep)
             if (padLearned_.exchange(false, std::memory_order_acq_rel)) notifyHostParameterChanged(kPadNotes);

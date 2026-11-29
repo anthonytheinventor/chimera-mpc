@@ -829,8 +829,13 @@ impl ChimeraMpc {
 
     /// The syllable Start Syl points at in the slot being sung (its position across them).
     fn start_syl(&self) -> usize {
+        self.syl_at(self.params[p::START_SYL])
+    }
+
+    /// The syllable a Start Syl position lands on in the slot being sung.
+    fn syl_at(&self, position: f32) -> usize {
         let n = self.sung_slot.and_then(|s| self.syl_texts.get(s)).map_or(0, |t| t.len());
-        texts::position_index(self.params[p::START_SYL], n)
+        texts::position_index(position, n)
     }
 
     /// The line Start Line points at in the speech slot (its position across its lines).
@@ -1102,10 +1107,17 @@ impl ChimeraMpc {
         if changed(p::LYRICS) {
             self.sing_slot((q[p::LYRICS].round().max(0.0) as usize).min(SLOTS - 1));
         }
-        if changed(p::START_SYL) || changed(p::LYRICS) {
+        // Start Syl and Start Line move the cursor when they land on another syllable or line: the
+        // plugin moves them by the smallest step there is to make the MPC redraw their labels
+        // (a slot changed, or its text was planned again), and that must not send a song or the
+        // speech back to its start
+        let syl_moved = changed(p::START_SYL) && self.syl_at(q[p::START_SYL]) != self.syl_at(was[p::START_SYL]);
+        if syl_moved || changed(p::LYRICS) {
             self.singer.set_cursor(self.start_syl());
         }
-        if changed(p::SPEECH) || changed(p::START_LINE) {
+        let n_lines = self.lines_len();
+        let line_moved = changed(p::START_LINE) && texts::position_index(q[p::START_LINE], n_lines) != texts::position_index(was[p::START_LINE], n_lines);
+        if changed(p::SPEECH) || line_moved {
             self.speech_cursor = self.start_line();
         }
         if changed(p::SPEECH) {

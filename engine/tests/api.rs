@@ -1313,6 +1313,32 @@ fn bank(target: u8, slot: u8, text: &str) -> Vec<u8> {
     b
 }
 
+/// The plugin moves Start Syl by one float step to make the MPC redraw its label (a new Lyrics
+/// slot): that keeps the song where it is. Start Syl moved onto another syllable still sets where
+/// the song goes on.
+#[test]
+fn a_start_syl_step_too_small_to_change_the_syllable_keeps_the_song_going() {
+    let mut r = Rig::new();
+    r.set(p::MODE, 0.0);
+    r.wait_for_lyrics();
+    // "Hello there, I am a voice made of air.": three syllables in, NEXT is "I"
+    for note in [57, 59, 60] {
+        sing_note(&mut r, note);
+    }
+    let before = now_next(&r).1;
+    r.set(p::START_SYL, f32::from_bits(1)); // the smallest step up from 0: still the first syllable
+    r.render(0.1);
+    let after = now_next(&r).1;
+    println!("NEXT before {before:?}, after a one-step Start Syl {after:?}");
+    assert_eq!(after, before, "a Start Syl step that names the same syllable sent the song back");
+    // a real move, to the last syllable: the song goes on from there
+    r.set(p::START_SYL, 1.0);
+    r.render(0.1);
+    let moved = now_next(&r).1;
+    println!("NEXT after Start Syl at the end {moved:?}");
+    assert_ne!(moved, before, "Start Syl moved to another syllable left the song where it was");
+}
+
 #[test]
 fn singing_moves_now_and_next_through_the_lyrics() {
     let mut r = Rig::new();
