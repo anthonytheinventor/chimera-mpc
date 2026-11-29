@@ -37,6 +37,10 @@
 
 #include "mpc_plugin.h"
 #include "chimera_mpc.h"
+#if defined(__linux__)
+#include <pthread.h>
+#include <sched.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -172,13 +176,17 @@ constexpr int kFaceLayers = 6;     // cm_face: jaw, tongue, upper lip, lower lip
 constexpr int kMaxFaceReports = 3; // the face's layers report at most this many frames a look
 constexpr int kLookMs = 50;        // the helper thread looks this often
 constexpr int kKnobLooks = 6;      // and stays quiet this many looks after a setting moves
+constexpr int kWarmLooks = 20;     // and says nothing to the host until audio has run this many looks (1 s) since a resume
+constexpr int kLatencySteady = 10; // a new latency is told once it has held this many looks (0.5 s)
 constexpr int kHitLooks = 3;       // a hit's pad stays lit this many looks (about 150 ms)
 // the typing cursor's steps: kCursorEnd at the end, each step down one character further back
 constexpr int kCursorEnd = 4096;   // engine/src/texts.rs TEXT_CAP (a slot's most characters)
 constexpr int kResendEvery = 10;   // a new face frame is reported again every 10 looks (0.5 s)
 constexpr int kResendLooks = 60;   // for 60 looks (3 s) after it changed
 
-const std::vector<std::string> kSounds = {"B", "t", "Pf", "K", "^K", "!", "P!", "tss", "kch", "m"};
+// plain pointers: a std::vector here would leave a destructor registered with exit() that outlives
+// the library when the host unloads it
+constexpr const char* kSounds[] = {"B", "t", "Pf", "K", "^K", "!", "P!", "tss", "kch", "m"};
 
 constexpr int kChunk = 256;   // frames rendered per engine call
 
@@ -250,7 +258,7 @@ public:
         addParam(mpc::boolParam ("follow",       "Follow Host", true));
         addParam(mpc::boolParam ("play_beat",    "Play Beat",   false));
         std::vector<std::string> stepChoices = {"."};
-        for (const std::string& s : kSounds) stepChoices.push_back(s);
+        for (const char* s : kSounds) stepChoices.push_back(s);
         for (int i = 0; i < 16; ++i)
         {
             const std::string id = "step_" + std::string(i < 9 ? "0" : "") + std::to_string(i + 1);
@@ -258,7 +266,7 @@ public:
             addParam(mpc::choiceParam(id.c_str(), name.c_str(), stepChoices, (int)d[kStep1 + i]));
         }
         std::vector<std::string> padChoices = {"-"};
-        for (const std::string& s : kSounds) padChoices.push_back(s);
+        for (const char* s : kSounds) padChoices.push_back(s);
         addParam(mpc::choiceParam("pad",         "Pad",         padChoices, 0));
 
         mpc::Param face = mpc::intParam("vis_face", "Face", 0, 32, 0);   // unused since the layered face
@@ -414,6 +422,10 @@ public:
     // process() leaves alone what follows the user's moves (the vowel pad, Beat, the slots, Learn,
     // the typing cursor) until it has been written in full, then takes the values as they are.
     void beginLoad() { loadsActive_.fetch_add(1, std::memory_order_acq_rel); }
+
+    // The host started (resume) or stopped (suspend, close) the plugin (the dispatcher's thread;
+    // see chimeraDispatcher): the helper thread speaks to the host only while it is started.
+    void setRunning(bool on) { running_.store(on, std::memory_order_release); }
     void endLoad()
     {
         loadsDone_.fetch_add(1, std::memory_order_release);   // before the count drops: a block
@@ -480,6 +492,12 @@ public:
     void prepare(double sampleRate, int maxBlockSize) override
     {
         (void)maxBlockSize;
+        // The latency for the mode as it stands, written where the host reads it as it starts the
+        // plugin (this is the host's own call), so the helper thread has nothing to tell it unless
+        // the mode changes later
+        const int latency = latencyFor(getInt(kMode), sampleRate);
+        if (effect_ != nullptr) effect_->initialDelay = latency;
+        latencyTold_.store(latency, std::memory_order_relaxed);
         if (engine_.load() != nullptr && sampleRate == engineRate_) return;
         const std::string content = mpc::contentFolder();
         ChimeraMpc* fresh = cm_new(sampleRate, content.empty() ? nullptr : content.c_str(), texts_);
@@ -730,14 +748,26 @@ private:
     // doing and reports the ones that changed, so the screen's film strips follow. While a
     // setting is moving (a Q-Link, the screen, the data wheel) it writes them without reporting
     // for about 300 ms: the house plugins found the MPC's Q-Link screen can lock up when reports
-    // come in during a knob sweep. It also stays quiet while the audio is not running (the host
-    // suspended or is closing the plugin), and stops at once when the plugin closes.
+    // come in during a knob sweep. It speaks only while the host has the plugin started (resume
+    // to suspend or close) and audio is running, and only once audio has run for a second since
+    // the start (the host may still be setting the plugin up), and stops at once when the plugin
+    // closes.
     void notifierMain()
     {
+#if defined(__linux__)
+        // a new thread takes the scheduling class of the thread that started it (the host's, in the
+        // constructor); this one does light work and runs in the normal class
+        {
+            sched_param normal = {};
+            normal.sched_priority = 0;
+            pthread_setschedparam(pthread_self(), SCHED_OTHER, &normal);
+        }
+#endif
         float seen[kNumParams];
         for (int i = 0; i < kNumParams; ++i) seen[i] = get(i);
         // idle until the first block: nothing goes to the host while it is still opening the plugin
-        int lastTyped = -1, knobLooks = 0, idleLooks = 4;
+        int lastTyped = -1, knobLooks = 0, idleLooks = 4, warmLooks = 0;
+        int latCandidate = -1, latStable = 0;
         // the face's strips: the soft palate, then cm_face's layers
         constexpr int kStrips = 1 + kFaceLayers;
         int lastShown[kStrips], again[kStrips] = {};
@@ -757,12 +787,21 @@ private:
             const uint32_t n = processed_.load(std::memory_order_relaxed);
             idleLooks = (n == lastProcessed) ? idleLooks + 1 : 0;
             lastProcessed = n;
-            if (idleLooks > 3)
+            if (idleLooks > 3 || !running_.load(std::memory_order_acquire))
             {
-                // no audio for 200 ms: say nothing to the host; a lit pad goes dark (written only,
-                // shown when the screen next reads it)
+                // no audio for 200 ms, or the host has the plugin stopped: say nothing to the host;
+                // a lit pad goes dark (written only, shown when the screen next reads it)
                 if (shownHit > 0) { shownHit = 0; set(kHit, 0.0f); }
                 if (shownStep > 0) { shownStep = 0; set(kStepLit, 0.0f); }
+                warmLooks = 0;
+                continue;
+            }
+            if (warmLooks < kWarmLooks)
+            {
+                // the first second of audio since the start: still quiet; the settings as they are
+                // now count as seen, so values the host set while opening are not a knob sweep
+                ++warmLooks;
+                for (int i = 0; i < kNumParams; ++i) seen[i] = get(i);
                 continue;
             }
 
@@ -818,14 +857,17 @@ private:
             // typing is taps
             // Beatbox's and Sing's latency: while the sequence runs its hits land a fixed time after their point
             // on the timeline, and the MPC is told so it can line the voice up with the other
-            // tracks; the other modes play at once (0). Told only while no setting is moving.
-            // (Sing too: while the sequence runs its vowels land the same time after their notes,
-            // the consonants ahead of them)
+            // tracks; the other modes play at once (0). (Sing too: while the sequence runs its
+            // vowels land the same time after their notes, the consonants ahead of them.) prepare()
+            // gives the host the latency as the plugin starts; a later mode change is told once the
+            // new latency has held for half a second and no setting is moving.
             const int mode = getInt(kMode);
-            const int wantLatency = (mode == 3 || mode == 0) ? (int)std::lround(cm_beat_latency() * sampleRate()) : 0;
-            if (wantLatency != latencyTold_ && knobLooks == 0)
+            const int wantLatency = latencyFor(mode, sampleRate());
+            if (wantLatency != latCandidate) { latCandidate = wantLatency; latStable = 0; }
+            else if (latStable < kLatencySteady) ++latStable;
+            if (latStable >= kLatencySteady && knobLooks == 0 && wantLatency != latencyTold_.load(std::memory_order_relaxed))
             {
-                latencyTold_ = wantLatency;
+                latencyTold_.store(wantLatency, std::memory_order_relaxed);
                 setLatency(wantLatency);
             }
             const int typed = (int)(previewWrites_.load(std::memory_order_relaxed) % 1024u);
@@ -941,7 +983,7 @@ private:
         info.name         = "CHIMERA MPC";
         info.vendor       = "anthonytheinventor";   // must match plugin.json "manufacturer"
         info.uniqueId     = MPC_FOURCC(kUid[0], kUid[1], kUid[2], kUid[3]);   // must match plugin.json "uid"
-        info.version      = 1000;
+        info.version      = 1001;
         info.isInstrument = true;
         info.numInputs    = 0;
         info.numOutputs   = 2;
@@ -1068,7 +1110,11 @@ private:
     std::atomic<bool> allOff_{false};
     std::atomic<bool> settle_{false};
     std::atomic<bool> hitDark_{false};
-    int latencyTold_ = 0;   // the helper thread's
+    // Beatbox's and Sing's latency: while the sequence runs their sounds land a fixed time after
+    // their point on the timeline; the other modes play at once (0)
+    static int latencyFor(int mode, double rate) { return (mode == 3 || mode == 0) ? (int)std::lround(cm_beat_latency() * rate) : 0; }
+    std::atomic<int> latencyTold_{0};   // what the host was last given (prepare, then the helper thread)
+    std::atomic<bool> running_{false};  // between the host's resume and its suspend or close
     int lastTyping_ = -1;   // the audio thread's: Type Into and Type Slot as last seen
     static constexpr int kTapQueue = 64;
     static int tapSlot(int index) { return index == kKey ? 0 : index == kPad ? 1 : index == kConsonant ? 2 : 3; }
@@ -1120,6 +1166,14 @@ private:
 static VstIntPtr chimeraDispatcher(AEffect* e, VstInt32 opcode, VstInt32 index, VstIntPtr value, void* ptr, float opt)
 {
     CHIMERAMPC* p = e != nullptr ? static_cast<CHIMERAMPC*>(static_cast<mpc::Plugin*>(e->object)) : nullptr;
+    // the helper thread goes quiet before the plugin stops, and may speak only once it has started
+    if (p != nullptr && (opcode == effClose || (opcode == effMainsChanged && value == 0))) p->setRunning(false);
+    if (p != nullptr && opcode == effMainsChanged && value != 0)
+    {
+        const VstIntPtr result = mpc::detail::dispatcher(e, opcode, index, value, ptr, opt);
+        p->setRunning(true);
+        return result;
+    }
     if (p == nullptr || (opcode != effSetProgram && opcode != effSetChunk)) return mpc::detail::dispatcher(e, opcode, index, value, ptr, opt);
     p->beginLoad();
     const VstIntPtr result = mpc::detail::dispatcher(e, opcode, index, value, ptr, opt);

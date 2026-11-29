@@ -34,7 +34,9 @@ TARGET_DIR = os.environ.get("CHIMERA_TARGET_DIR", os.path.join(HERE, "build", "e
 LINUX_LIBS = ["-lutil", "-lrt", "-lpthread", "-lm", "-ldl", "-lc"]
 RUST = {
     "arm32": ("armv7-unknown-linux-gnueabihf", "nightly", ["--features", "neon"], "-C target-cpu=cortex-a17", LINUX_LIBS),
-    "arm64": ("aarch64-unknown-linux-gnu", "stable", [], "-C target-cpu=cortex-a55", LINUX_LIBS),
+    # plain ARMv8-A, as docs/plugin-folder-format.md asks for the 64-bit build: no instructions a
+    # 64-bit MPC's processor might lack
+    "arm64": ("aarch64-unknown-linux-gnu", "stable", [], "", LINUX_LIBS),
     "native": ("x86_64-pc-windows-gnu", "stable", [], "", ["-lkernel32", "-lntdll", "-luserenv", "-lws2_32", "-ldbghelp"]),
 }
 

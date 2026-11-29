@@ -112,10 +112,36 @@ pub fn start(hub: Arc<Hub>, fs: f64, content: Option<String>, texts: Texts) -> O
     std::thread::Builder::new()
         .name("chimera-worker".into())
         .spawn(move || {
+            normal_priority();
             let _ = catch_unwind(AssertUnwindSafe(|| run(&hub, fs, content.as_deref(), &texts)));
         })
         .ok()
 }
+
+/// A new thread takes the scheduling class of the thread that started it. The MPC may start the
+/// engine from a real-time thread, and the dictionary load would then run at real-time priority
+/// and hold up the MPC's own threads, so the worker moves itself to the normal class first.
+#[cfg(target_os = "linux")]
+fn normal_priority() {
+    #[repr(C)]
+    struct SchedParam {
+        sched_priority: i32,
+    }
+    unsafe extern "C" {
+        fn pthread_self() -> usize; // pthread_t: unsigned long on Linux
+        fn pthread_setschedparam(thread: usize, policy: i32, param: *const SchedParam) -> i32;
+    }
+    const SCHED_OTHER: i32 = 0;
+    let param = SchedParam { sched_priority: 0 };
+    // SAFETY: plain libc calls on the calling thread with a valid parameter block; a failure
+    // leaves the thread as it was
+    unsafe {
+        pthread_setschedparam(pthread_self(), SCHED_OTHER, &param);
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn normal_priority() {}
 
 fn read_text(content: Option<&str>, name: &str) -> String {
     content.and_then(|c| std::fs::read_to_string(Path::new(c).join(name)).ok()).unwrap_or_default()
