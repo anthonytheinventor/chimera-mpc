@@ -1692,59 +1692,6 @@
                     }
                 },
                 {
-                    "key": "chimButton chip_ipa_80_on.png chip_ipa_80_off.png 1 1",
-                    "value": {
-                        "version": 2,
-                        "actions": [],
-                        "backgroundData": {
-                            "version": 1,
-                            "focussed": {
-                                "version": 1,
-                                "colour": "00000000",
-                                "image": ""
-                            },
-                            "unfocussed": {
-                                "version": 1,
-                                "colour": "00000000",
-                                "image": ""
-                            }
-                        },
-                        "ignoreMousePresses": false,
-                        "disableCoarseDataWheel": false,
-                        "componentsData": [
-                            {
-                                "version": 2,
-                                "componentData": {
-                                    "version": 1,
-                                    "name": "b",
-                                    "type": "Button",
-                                    "data": {
-                                        "version": 2,
-                                        "onImage": "chip_ipa_80_on.png",
-                                        "offImage": "chip_ipa_80_off.png",
-                                        "buttonId": 1,
-                                        "numButtonsInGroup": 1,
-                                        "handleName": "Data",
-                                        "gestureBehaviour": "Instant"
-                                    }
-                                },
-                                "handle remapping": {
-                                    "version": 1,
-                                    "map": []
-                                },
-                                "bounds": {
-                                    "version": 1,
-                                    "acceptsHWFocus": "No",
-                                    "showWhenDataModelInvalid": "Show",
-                                    "whenVisible": "Always",
-                                    "boundsType": "Absolute",
-                                    "bounds": "0 0 80 40"
-                                }
-                            }
-                        ]
-                    }
-                },
-                {
                     "key": "chimButton chip_speak_104_on.png chip_speak_ffb340_104_off.png 2 4",
                     "value": {
                         "version": 2,
@@ -15983,7 +15930,7 @@
                                 "showWhenDataModelInvalid": "Hide",
                                 "whenVisible": "Always",
                                 "boundsType": "Absolute",
-                                "bounds": "170 4 116 40"
+                                "bounds": "12 4 116 40"
                             }
                         },
                         {
@@ -25282,35 +25229,6 @@
                             "version": 2,
                             "componentData": {
                                 "version": 1,
-                                "name": "chip IPA",
-                                "type": "chimButton chip_ipa_80_on.png chip_ipa_80_off.png 1 1",
-                                "data": {
-                                    "version": 1,
-                                    "handleName": "Data"
-                                }
-                            },
-                            "handle remapping": {
-                                "version": 1,
-                                "map": [
-                                    {
-                                        "key": "Data",
-                                        "value": "Parameter 41"
-                                    }
-                                ]
-                            },
-                            "bounds": {
-                                "version": 1,
-                                "acceptsHWFocus": "No",
-                                "showWhenDataModelInvalid": "Hide",
-                                "whenVisible": "Always",
-                                "boundsType": "Absolute",
-                                "bounds": "170 4 80 40"
-                            }
-                        },
-                        {
-                            "version": 2,
-                            "componentData": {
-                                "version": 1,
                                 "name": "chip WHISPER",
                                 "type": "chimButton chip_whisper_116_on.png chip_whisper_116_off.png 1 1",
                                 "data": {
@@ -25333,7 +25251,7 @@
                                 "showWhenDataModelInvalid": "Hide",
                                 "whenVisible": "Always",
                                 "boundsType": "Absolute",
-                                "bounds": "258 4 116 40"
+                                "bounds": "170 4 116 40"
                             }
                         },
                         {
@@ -29329,35 +29247,6 @@
                             "version": 2,
                             "componentData": {
                                 "version": 1,
-                                "name": "chip IPA",
-                                "type": "chimButton chip_ipa_80_on.png chip_ipa_80_off.png 1 1",
-                                "data": {
-                                    "version": 1,
-                                    "handleName": "Data"
-                                }
-                            },
-                            "handle remapping": {
-                                "version": 1,
-                                "map": [
-                                    {
-                                        "key": "Data",
-                                        "value": "Parameter 41"
-                                    }
-                                ]
-                            },
-                            "bounds": {
-                                "version": 1,
-                                "acceptsHWFocus": "No",
-                                "showWhenDataModelInvalid": "Hide",
-                                "whenVisible": "Always",
-                                "boundsType": "Absolute",
-                                "bounds": "170 4 80 40"
-                            }
-                        },
-                        {
-                            "version": 2,
-                            "componentData": {
-                                "version": 1,
                                 "name": "chip WHISPER",
                                 "type": "chimButton chip_whisper_116_on.png chip_whisper_116_off.png 1 1",
                                 "data": {
@@ -29380,7 +29269,7 @@
                                 "showWhenDataModelInvalid": "Hide",
                                 "whenVisible": "Always",
                                 "boundsType": "Absolute",
-                                "bounds": "258 4 116 40"
+                                "bounds": "170 4 116 40"
                             }
                         },
                         {

@@ -252,7 +252,7 @@ def page_model(d, page, pi):
         text, pname = page["main"]
         bx, by, bw, bh = mk.MAIN_BTN
         add("param", pname, bx + bw - 2, by + bh / 2, "%s (the main button)" % text.title())
-    x = mk.PAGE_CHIPS_X
+    x = mk.PAGE_CHIPS_X if page.get("main") else mk.MAIN_BTN[0]
     for text, pname, w in page.get("chips", []):
         add("param", pname, x + w - 2, 24, "%s chip" % text.title() if text != pname.upper() else pname)
         x += w + 8

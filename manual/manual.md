@@ -188,7 +188,7 @@ The pages sit under the MPC's function keys, as tabs. Press a key to open its pa
 ## The top bar
 
 - **The main button**, at the top left in amber, is the page's main action: **BREATHE** on PLAY and VOWEL, **SPEAK** on SPEAK, SOUNDS and WORDS, **PLAY BEAT** on BEATBOX, KIT and NOTES.
-- **The page's chips** follow it: **WHISPER** on every mode's pages, **IPA** on SPEAK and SOUNDS, **MIC FX** and **FOLLOW** on the Beatbox pages. On BODY, the four body chips take their place.
+- **The page's chips** follow it: **WHISPER** on every mode's pages, **MIC FX** and **FOLLOW** on the Beatbox pages. On BODY, the four body chips take their place.
 - **The mode chips**, SING, PLAY, SPEAK and BEATBOX, switch the mode from any page. The lit chip is the mode playing. Switching modes leaves the page where it is.
 - **HQ**, the red chip right of the mode chips, switches HQ from any page.
 

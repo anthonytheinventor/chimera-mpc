@@ -179,9 +179,9 @@ PAGES = [
                 ("MORE", ["Tongue Root", "Tip Curl", "Glide", "Vib Rate"]), ("VOICE", ["Pitch", "Breath", "Pressed", "Bright"])]},
     {"name": "SPEAK", "fn": 2, "sub": 0, "mode": 2, "right": "face", "sub_word": "SPEAKING", "now_next": "speak",
      "preview": {"Mode": 2}, "preview_text": {"Now": "I am a voice made of air.", "Next": "Every sound comes from a sim\u2026"},
-     "chips": [("IPA", "IPA", 80), ("WHISPER", "Whisper", 116)], "main": ("SPEAK", "Speak"), "groups": SPEAK_GROUPS},
+     "chips": [("WHISPER", "Whisper", 116)], "main": ("SPEAK", "Speak"), "groups": SPEAK_GROUPS},
     {"name": "SOUNDS", "fn": 2, "sub": 1, "mode": 2, "right": "sounds",
-     "chips": [("IPA", "IPA", 80), ("WHISPER", "Whisper", 116)], "main": ("SPEAK", "Speak"), "groups": SPEAK_GROUPS},
+     "chips": [("WHISPER", "Whisper", 116)], "main": ("SPEAK", "Speak"), "groups": SPEAK_GROUPS},
     {"name": "BEATBOX", "fn": 3, "sub": 0, "mode": 3, "right": "face", "sub_word": "BEATBOX", "left": "steps",
      "chips": [("MIC FX", "Mic FX", 96), ("FOLLOW", "Follow Host", 104), ("WHISPER", "Whisper", 116)], "main": ("PLAY BEAT", "Play Beat")},
     {"name": "KIT", "fn": 3, "sub": 1, "mode": 3, "right": "pads",
@@ -1105,7 +1105,8 @@ def top_bar(b, ch, page):
         text, pname = page["main"]
         on, off = main_button_files(text)
         b.button(ch, params[pname], on, off, 1, 1, MAIN_BTN[0], MAIN_BTN[1], momentary=pname in MOMENTARY, name="main " + text)
-    x = PAGE_CHIPS_X
+    # the page's chips follow the main button, or start at the left edge on a page without one (SING)
+    x = PAGE_CHIPS_X if page.get("main") else MAIN_BTN[0]
     for text, pname, w in page.get("chips", []):
         on, off = chip_files(text, w)
         b.button(ch, params[pname], on, off, 1, 1, x, 4, name="chip " + text)
