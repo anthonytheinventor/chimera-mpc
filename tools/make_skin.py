@@ -165,30 +165,30 @@ def dim(c, o):
 SPEAK_GROUPS = [("SPEAK", ["Speech Rate", "Start Line", "Speech", "IPA"]), ("VOICE", ["Breath", "Pressed", "Bright", "Glide"]),
                 ("TONE", ["Breathy", "Rough", "Fry", "Ring"]), ("SHAPE", ["Jaw", "Lips Open", "Larynx", "Soft Palate"])]
 PAGES = [
-    {"name": "SING", "fn": 0, "sub": 0, "right": "face", "sub_word": "SINGING", "now_next": "sing",
+    {"name": "SING", "fn": 0, "sub": 0, "mode": 0, "right": "face", "sub_word": "SINGING", "now_next": "sing",
      "preview_text": {"Now": "lo", "Next": "there"}, "chips": [("WHISPER", "Whisper", 116)],
      "groups": [("SONG", ["Vibrato", "Vib Rate", "Breathy", "Ring"]), ("VOICE", ["Breath", "Pressed", "Bright", "Glide"]),
                 ("TONE", ["Rough", "Fry", "Twang", "False Folds"]), ("LYRICS", ["Lyrics", "Start Syl", "Restart", "Gain"])]},
-    {"name": "PLAY", "fn": 1, "sub": 0, "right": "face", "sub_word": "MIDSAGITTAL", "readouts": True,
+    {"name": "PLAY", "fn": 1, "sub": 0, "mode": 1, "right": "face", "sub_word": "MIDSAGITTAL", "readouts": True,
      "chips": [("WHISPER", "Whisper", 116)], "main": ("BREATHE", "Breathe"),
      "groups": [("VOICE", ["Pitch", "Breath", "Pressed", "Vibrato"]), ("TONE", ["Bright", "Breathy", "Rough", "Fry"]),
                 ("MOUTH", ["Rounding", "Lips Open", "Protrude", "Jaw"]), ("THROAT", ["Soft Palate", "Larynx", "Twang", "False Folds"])]},
-    {"name": "VOWEL", "fn": 1, "sub": 1, "right": "vowel",
+    {"name": "VOWEL", "fn": 1, "sub": 1, "mode": 1, "right": "vowel",
      "chips": [("WHISPER", "Whisper", 116)], "main": ("BREATHE", "Breathe"),
      "groups": [("VOWEL", ["Front", "Open", "Soft Palate", "Rounding"]), ("TONGUE", ["Tongue Fwd", "Tongue Up", "Tip Fwd", "Tip Up"]),
                 ("MORE", ["Tongue Root", "Tip Curl", "Glide", "Vib Rate"]), ("VOICE", ["Pitch", "Breath", "Pressed", "Bright"])]},
-    {"name": "SPEAK", "fn": 2, "sub": 0, "right": "face", "sub_word": "SPEAKING", "now_next": "speak",
+    {"name": "SPEAK", "fn": 2, "sub": 0, "mode": 2, "right": "face", "sub_word": "SPEAKING", "now_next": "speak",
      "preview": {"Mode": 2}, "preview_text": {"Now": "I am a voice made of air.", "Next": "Every sound comes from a sim\u2026"},
      "chips": [("IPA", "IPA", 80), ("WHISPER", "Whisper", 116)], "main": ("SPEAK", "Speak"), "groups": SPEAK_GROUPS},
-    {"name": "SOUNDS", "fn": 2, "sub": 1, "right": "sounds",
+    {"name": "SOUNDS", "fn": 2, "sub": 1, "mode": 2, "right": "sounds",
      "chips": [("IPA", "IPA", 80), ("WHISPER", "Whisper", 116)], "main": ("SPEAK", "Speak"), "groups": SPEAK_GROUPS},
-    {"name": "BEATBOX", "fn": 3, "sub": 0, "right": "face", "sub_word": "BEATBOX", "left": "steps",
+    {"name": "BEATBOX", "fn": 3, "sub": 0, "mode": 3, "right": "face", "sub_word": "BEATBOX", "left": "steps",
      "chips": [("MIC FX", "Mic FX", 96), ("FOLLOW", "Follow Host", 104), ("WHISPER", "Whisper", 116)], "main": ("PLAY BEAT", "Play Beat")},
-    {"name": "KIT", "fn": 3, "sub": 1, "right": "pads",
+    {"name": "KIT", "fn": 3, "sub": 1, "mode": 3, "right": "pads",
      "chips": [("MIC FX", "Mic FX", 96), ("FOLLOW", "Follow Host", 104), ("WHISPER", "Whisper", 116)], "main": ("PLAY BEAT", "Play Beat"),
      "groups": [("BEAT", ["Beat", "Tempo", "Swing", "Mic FX"]), ("HUM VOICE", ["Breath", "Pressed", "Bright", "Glide"]),
                 ("TRANSPORT", ["Follow Host", "Play Beat", "Gain", "Pad 1 Note"]), ("", [None, None, None, None])]},
-    {"name": "NOTES", "fn": 3, "sub": 2, "right": "face", "sub_word": "HUM NOTES", "left": "notes", "preview": "hum bass",
+    {"name": "NOTES", "fn": 3, "sub": 2, "mode": 3, "right": "face", "sub_word": "HUM NOTES", "left": "notes", "preview": "hum bass",
      "chips": [("MIC FX", "Mic FX", 96), ("FOLLOW", "Follow Host", 104), ("WHISPER", "Whisper", 116)], "main": ("PLAY BEAT", "Play Beat")},
     {"name": "WORDS", "fn": 4, "sub": 0, "left": "words", "main": ("SPEAK", "Speak"), "caption": "SAYS THE NEXT LINE"},
     {"name": "BODY", "fn": 5, "sub": 0, "right": "face", "sub_word": "MIDSAGITTAL", "credit": True, "body_chips": True,
@@ -985,11 +985,12 @@ class Builder:
         ch.append(image_entry("edge", f, (x, y, 1, h)))
         ch.append(image_entry("edge", f, (x + w - 1, y, 1, h)))
 
-    def cap(self, ch, x, y, text, px, color, anchor="l", track=0.1, o=1.0, path=None):
+    def cap(self, ch, x, y, text, px, color, anchor="l", track=0.1, o=1.0, path=None, when=None):
+        """when = (choice, number of choices, handle): shown only while that parameter is at that choice"""
         f, dx, dy, w = caption(text, px, color, track, o, path)
         x0 = x - (w if anchor == "r" else w / 2 if anchor == "m" else 0)
         img = IMAGES[f]
-        ch.append(image_entry("cap " + text, f, (x0 + dx, y + dy, img.width, img.height)))
+        ch.append(image_entry("cap " + text, f, (x0 + dx, y + dy, img.width, img.height), when=when))
         return w
 
     def pic(self, ch, f, x, y):
@@ -1001,13 +1002,15 @@ class Builder:
         ch.append(G.entry("value " + p.name, "Label", label_data("Value", argb(color), px, just, style), rect_str(*bounds),
                           "No", "Show", "Always", remap=[("Data", p.handle)], invalidating=invalidating))
 
-    def button(self, ch, p, on, off, k, n, x, y, momentary=False, name=None):
+    def button(self, ch, p, on, off, k, n, x, y, momentary=False, name=None, when=None):
+        """when = (choice, number of choices, handle): shown (and tappable) only while that parameter is at that choice"""
         self.ref(p)
         dn = self.need("chimButton %s %s %d %d" % (on, off, k, n), lambda: G.component_definition(
             [], [G.entry("b", "Button", G.button_data(on, off, k, n), rect_str(0, 0, *IMAGES[on].size), "No", "Show", "Always")], "00000000"))
         handle = ("ResetOnGestureEnd/" + p.handle) if momentary else p.handle
+        inv = ["IndexedEnabling/%d/%d/%s" % when] if when else None
         ch.append(G.entry(name or "%s %d" % (p.name, k), dn, G.obj(("version", 1), ("handleName", "Data")),
-                          rect_str(x, y, *IMAGES[on].size), "No", "Hide", "Always", remap=[("Data", handle)]))
+                          rect_str(x, y, *IMAGES[on].size), "No", "Hide", "Always", remap=[("Data", handle)], invalidating=inv))
 
     def control_def(self, style, w, h, slot, p):
         st = CELL_STYLE[style]
@@ -1115,20 +1118,66 @@ def top_bar(b, ch, page):
             on, off = chip_files(text, 104)
             b.button(ch, p, on, off, k, len(p.choices), 12 + k * 112, 4)
     p = params["Mode"]
+    n = len(p.choices)
+    pm = page.get("mode")
     for k, (text, mx, w) in enumerate(MODE_CHIPS):
         on, off = chip_files(text, w, px=16)
-        b.button(ch, p, on, off, k, len(p.choices), mx, 4)
+        if k != pm:
+            b.button(ch, p, on, off, k, n, mx, 4)
+            continue
+        # the mode this page plays: as the others while it plays; while another mode plays, the
+        # same button outlined in amber (the page's action color), so it reads as the one to tap
+        # (two copies of the button, each shown only in its own case: a picture over the chip
+        # could take its taps)
+        handle = b.ref(p).handle
+        b.button(ch, p, on, off, k, n, mx, 4, when=(k, n, handle))
+        _, amber = chip_files(text, w, px=16, color=AMBER)
+        for m in range(n):
+            if m != k:
+                b.button(ch, p, on, amber, k, n, mx, 4, name="Mode %d (amber while %s plays)" % (k, MODE_CHIPS[m][0]), when=(m, n, handle))
     on, off = chip_files("HQ", HQ_CHIP[1], px=16, color=RED)
     b.button(ch, params["HQ"], on, off, 1, 1, HQ_CHIP[0], 4, name="chip HQ")
     b.cap(ch, W - 16, 12, "CHIMERA", 24, BLUE, "r", 0.28)
 
 
-def screen(b, ch, x, y, w, h, title, sub=None, focus=False):
+def screen(b, ch, x, y, w, h, title, sub=None, focus=False, page=None):
+    """page: a mode's page (PAGES' "mode"): the title row's caption gives way to mode_note while
+    another mode plays"""
     b.frame(ch, x, y, w, h, BLUE_DIM if focus else FRAME)
     tw = b.cap(ch, x + 12, y + 7, title, 15, BLUE, "l", 0.12)
+    tx = x + 12 + tw + 18
     if sub:
-        b.cap(ch, x + 12 + tw + 18, y + 9, sub, 12, QUIET, "l", 0.1)
-    return x + 12 + tw + 18
+        b.cap(ch, tx, y + 9, sub, 12, QUIET, "l", 0.1, when=page_mode_when(b, page))
+    if page is not None:
+        mode_note(b, ch, page, tx, y + 9, x + w - 10)
+    return tx
+
+
+def page_mode_when(b, page):
+    """(choice, n, handle) for "while this page's own mode plays", or None for a page of every mode"""
+    if page is None or page.get("mode") is None:
+        return None
+    p = b.params["Mode"]
+    return (page["mode"], len(p.choices), b.ref(p).handle)
+
+
+def mode_note(b, ch, page, x, y, right):
+    """On a mode's page while another mode plays: "<MODE> MODE IS ON: TAP <THIS PAGE'S MODE> TO
+    PLAY THIS PAGE", in amber, in the screen's title row (one caption per other mode, each shown
+    only while it plays)"""
+    pm = page.get("mode")
+    if pm is None:
+        return
+    p = b.params["Mode"]
+    n = len(p.choices)
+    handle = b.ref(p).handle
+    for m in range(n):
+        if m == pm:
+            continue
+        text = "%s MODE IS ON: TAP %s TO PLAY THIS PAGE" % (MODE_CHIPS[m][0], MODE_CHIPS[pm][0])
+        if x + text_width(text, 12, 0.1) > right:
+            sys.exit("make_skin: the mode note on %s runs past its screen: %s" % (page["name"], text))
+        b.cap(ch, x, y, text, 12, AMBER, "l", 0.1, when=(m, n, handle))
 
 
 def body_caption_strip(word):
@@ -1147,9 +1196,11 @@ def body_caption_strip(word):
 
 def face_screen(b, ch, page, face):
     params = b.params
-    tx = screen(b, ch, SX, TOP, SW, BOT - TOP, "VOCAL TRACT")
+    tx = screen(b, ch, SX, TOP, SW, BOT - TOP, "VOCAL TRACT", page=page)
     f, m, w, h = body_caption_strip(page["sub_word"])
-    ch.append(film_entry("body caption", f, 4, b.ref(params["Body"]).handle, (tx - m, TOP + 9 - m, w, h)))
+    own = page_mode_when(b, page)
+    ch.append(film_entry("body caption", f, 4, b.ref(params["Body"]).handle, (tx - m, TOP + 9 - m, w, h),
+                         ("IndexedEnabling/%d/%d/%s" % own) if own else None))
     ch.append(image_entry("head", "face_head.png", face["head"]))
     jaw = b.ref(params["Jaw Pos"])
     for name, f, n, pname, bounds, when in face["layers"]:
@@ -1301,9 +1352,9 @@ def notes_block(b, ch):
     return bounds, assigned
 
 
-def vowel_screen(b, ch):
+def vowel_screen(b, ch, page):
     params = b.params
-    screen(b, ch, SX, TOP, SW, BOT - TOP, "VOWELS", "F1 / F2")
+    screen(b, ch, SX, TOP, SW, BOT - TOP, "VOWELS", "F1 / F2", page=page)
     x, y, w, h = VOWEL_BOX
 
     b.frame(ch, x, y, w, h, FRAME)
@@ -1317,9 +1368,9 @@ def vowel_screen(b, ch):
     ch.append(xypad_entry("vowel pad", b.ref(params["Front"]).handle, b.ref(params["Open"]).handle, "puck.png", (x, y, w, h)))
 
 
-def sounds_screen(b, ch):
+def sounds_screen(b, ch, page):
     params = b.params
-    screen(b, ch, SX, TOP, SW, BOT - TOP, "CONSONANTS", "BETWEEN TWO VOWELS")
+    screen(b, ch, SX, TOP, SW, BOT - TOP, "CONSONANTS", "BETWEEN TWO VOWELS", page=page)
     on, off = keycap_files("cons_cap", 104, 76, AMBER, 0.5)
     pos = [(SX + 18 + (k % 5) * 112, TOP + 32 + (k // 5) * 84) for k in range(len(CONSONANTS))]
     for k, (x, y) in enumerate(pos):
@@ -1334,9 +1385,9 @@ def sounds_screen(b, ch):
         b.button(ch, p, con, coff, k, len(p.choices), SX + 18 + k * 140, TOP + 478)
 
 
-def pads_screen(b, ch):
+def pads_screen(b, ch, page):
     params = b.params
-    screen(b, ch, SX, TOP, SW, BOT - TOP, "PADS", "TAP TO HEAR ONE SOUND")
+    screen(b, ch, SX, TOP, SW, BOT - TOP, "PADS", "TAP TO HEAR ONE SOUND", page=page)
     on, off = keycap_files("pad_cap", 280, 88, AMBER, 0.55)
     pos = [(SX + 10 + (k % 2) * 288, TOP + 32 + (k // 2) * 96) for k in range(len(PADS))]
     for k, (x, y) in enumerate(pos):
@@ -1464,11 +1515,11 @@ def build_tui(params, units, face):
         if right == "face":
             face_screen(b, ch, page, face)
         elif right == "vowel":
-            vowel_screen(b, ch)
+            vowel_screen(b, ch, page)
         elif right == "sounds":
-            sounds_screen(b, ch)
+            sounds_screen(b, ch, page)
         elif right == "pads":
-            pads_screen(b, ch)
+            pads_screen(b, ch, page)
         if page.get("left") == "steps":
             bounds, assigned = steps_block(b, ch)
             direction = "Column"
@@ -1548,6 +1599,8 @@ class Previewer:
                 want["Step %d" % (i + 1)] = 0 if steps[i] == "." else 1 + PAD_SOUNDS.index(steps[i])
                 want["Note %d" % (i + 1)] = 0 if not notes[i] else 1 + notes[i] - NOTE_LOW
             want["Accent 13"] = 1
+        if page.get("mode") is not None and "Mode" not in want:
+            want = dict(want, Mode=page["mode"])   # each mode's page as it looks while its mode plays
         for name, k in want.items():
             p = by_name[name]
             n = len(p.choices) if p.choices else 2

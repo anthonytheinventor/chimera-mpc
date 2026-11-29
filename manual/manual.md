@@ -191,6 +191,8 @@ The pages sit under the MPC's function keys, as tabs. Press a key to open its pa
 - **The page's chips** follow it: **WHISPER** on every mode's pages, **IPA** on SPEAK and SOUNDS, **MIC FX** and **FOLLOW** on the Beatbox pages. On BODY, the four body chips take their place.
 - **The mode chips**, SING, PLAY, SPEAK and BEATBOX, switch the mode from any page. The lit chip is the mode playing. Switching modes leaves the page where it is.
 - **HQ**, the red chip right of the mode chips, switches HQ from any page.
+
+Each mode has its own pages: SING for Sing, PLAY and VOWEL for Play, SPEAK and SOUNDS for Speak, BEATBOX, KIT and NOTES for Beatbox. Open one while another mode plays, and its mode chip turns amber and the screen's title row says which mode is on, for example "SING MODE IS ON: TAP BEATBOX TO PLAY THIS PAGE". Tap the amber chip to switch. Opening a page never changes the mode by itself.
 - **CHIMERA** at the top right is the wordmark.
 
 A button that is on is solid. Off, it is an outline.
