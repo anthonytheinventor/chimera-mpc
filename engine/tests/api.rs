@@ -611,6 +611,44 @@ fn the_keyboard_does_not_type_while_the_sequence_plays() {
     assert_ne!(cm_text_preview(r.h, buf.as_mut_ptr(), 64), during, "a tap did not type while stopped");
 }
 
+/// Breathe's drone sounds at the Pitch control's pitch with no key down: a key sets the pitch only
+/// while it is held, and Breathe switched off and on again after one still drones at Pitch.
+#[test]
+fn breathe_drones_at_the_pitch_control_after_a_key() {
+    let mut r = Rig::new();
+    r.set(p::MODE, 1.0);
+    r.set(p::VIBRATO, 0.0);
+    r.set(p::PITCH, 110.0);
+    r.render(0.3);
+    r.set(p::BREATHE, 1.0);
+    r.render(1.0);
+    let a = r.out.len();
+    r.render(0.4);
+    let drone = pitch_of(&r.out[a..]);
+    cm_midi(r.h, 0x90, 69, 100); // A4, 440 Hz
+    r.render(0.8);
+    let b = r.out.len();
+    r.render(0.4);
+    let key = pitch_of(&r.out[b..]);
+    cm_midi(r.h, 0x80, 69, 0);
+    r.render(1.0);
+    let c = r.out.len();
+    r.render(0.4);
+    let after = pitch_of(&r.out[c..]);
+    r.set(p::BREATHE, 0.0);
+    r.render(0.6);
+    r.set(p::BREATHE, 1.0);
+    r.render(1.0);
+    let d = r.out.len();
+    r.render(0.4);
+    let again = pitch_of(&r.out[d..]);
+    println!("Breathe: drone {drone:.1} Hz, key {key:.1} Hz, after the key {after:.1} Hz, off and on {again:.1} Hz");
+    assert!((drone - 110.0).abs() < 4.0, "the drone is not at Pitch: {drone:.1} Hz");
+    assert!((key - 440.0).abs() < 12.0, "the key does not set the pitch: {key:.1} Hz");
+    assert!((after - 110.0).abs() < 4.0, "the drone stays at the key's pitch after it is released: {after:.1} Hz");
+    assert!((again - 110.0).abs() < 4.0, "Breathe on again drones at the last key's pitch: {again:.1} Hz");
+}
+
 #[test]
 fn breathe_off_in_play_stops_the_voice() {
     let mut r = Rig::new();

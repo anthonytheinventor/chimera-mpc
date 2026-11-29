@@ -1139,6 +1139,11 @@ impl ChimeraMpc {
             }
         }
         if changed(p::BREATHE) || changed(p::MODE) {
+            // Breathe switched on (or Play entered with it on) with no key down sounds at the Pitch
+            // control's pitch, whatever key played last
+            if self.n_keys == 0 {
+                self.drone_pitch();
+            }
             self.update_gate();
         }
         if changed(p::PAD_NOTES) {
@@ -1227,6 +1232,15 @@ impl ChimeraMpc {
             self.now_next = buf;
             self.now_next_len = len;
             self.now_next_serial = self.now_next_serial.wrapping_add(1);
+        }
+    }
+
+    /// Play with no key down and Breathe on: the voice sounds at the Pitch control's pitch (a key
+    /// sets the pitch only while it is held). With Breathe off the gate is closed, and the pitch is
+    /// left alone so a release tail does not slide.
+    fn drone_pitch(&mut self) {
+        if self.mode == MODE_PLAY && self.n_keys == 0 && self.params[p::BREATHE] >= 0.5 && !self.params[p::PITCH].is_nan() {
+            self.engine.set_source(&SourcePatch::f0(self.params[p::PITCH] as f64));
         }
     }
 
@@ -1437,6 +1451,9 @@ impl ChimeraMpc {
                 if self.n_keys > 0 {
                     // legato: back to the most recent key still held
                     self.engine.set_source(&SourcePatch::f0(midi_to_hz(self.keys[self.n_keys - 1] as f64)));
+                } else {
+                    // the last key up: Breathe's drone goes back to the Pitch control's pitch
+                    self.drone_pitch();
                 }
                 self.update_gate();
             }
