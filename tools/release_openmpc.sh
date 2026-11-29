@@ -6,7 +6,8 @@
 #
 # BENCH, if given, is the output of Open MPC's CPU bench run with -j (its JSON line goes into the manifest and
 # INSTALL.md). Without it the zips carry no CPU figures.
-# The zips are written to dist/ only if every check passes.
+# The zips and the user manual (manual/CHIMERA-MPC-Manual.pdf, built for this version) are written to dist/ only
+# if every check passes. Upload all of them to the GitHub release, as VHS Vibes does.
 #
 # Why the checks: VHS Vibes' zips 1.4.0 to 1.5.2 were first built from a Windows checkout of Open MPC's
 # tools, where git had turned plugin_list.awk into CRLF. The MPC's awk refuses such a file ("Unexpected token"), so
@@ -106,7 +107,16 @@ for a in armv7:armv7l:file32 aarch64:aarch64:file64; do
     if [ -n "$so" ] && [ -f "$W/m/root/nvme/VST2 Plugins/$F/$so" ]; then echo "manager step ($zipname): $key = $so, in the folder"
     else echo "FAIL  manager step ($zipname): $key = \"$so\" is not in the folder"; fail=1; fi
 done
+# 5. the user manual ships with every release: it must be built for this version, after its last text change
+M="$P/manual/CHIMERA-MPC-Manual"
+if ! grep -q "<title>CHIMERA MPC $V User Manual</title>" "$M.html" 2>/dev/null; then
+    echo "FAIL  manual/CHIMERA-MPC-Manual is not built for $V: run python tools/make_manual.py"; fail=1
+elif [ -n "$(find "$P/manual" "$P/tools/make_manual.py" -newer "$M.pdf" \( -name '*.md' -o -name '*.css' -o -name 'make_manual.py' \))" ]; then
+    echo "FAIL  manual text changed after the PDF was built: run python tools/make_manual.py"; fail=1
+else
+    echo "manual: CHIMERA-MPC-Manual.pdf, version $V"
+fi
 
 [ $fail = 0 ] || { echo "NOT RELEASED: a check failed, nothing was written to dist/" >&2; exit 1; }
-mkdir -p "$P/dist" && cp "$W/out"/*.zip "$P/dist/"
-echo "ok: $(cd "$W/out" && ls *.zip | tr '\n' ' ')written to dist/"
+mkdir -p "$P/dist" && cp "$W/out"/*.zip "$P/dist/" && cp "$M.pdf" "$P/dist/"
+echo "ok: $(cd "$W/out" && ls *.zip | tr '\n' ' ')CHIMERA-MPC-Manual.pdf written to dist/"
