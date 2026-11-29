@@ -53,6 +53,9 @@ sys.path.insert(0, os.path.join(SDK, "tools"))
 import gen_ui as G  # noqa: E402  (the SDK's generator: its JSON building blocks)
 
 PLUGIN_CPP = os.path.join(PROJECT, "src", "CHIMERAMPC.cpp")
+# the version shown under the credits on BODY, from plugin.json, so a release's skin carries its number
+with open(os.path.join(PROJECT, "plugin.json"), encoding="utf-8") as _f:
+    VERSION = json.load(_f)["version"]
 
 
 def cursor_steps(p):
@@ -1179,6 +1182,7 @@ def face_screen(b, ch, page, face):
         b.cap(ch, cx, TOP + 470, "VOICE: CHIMERA", 12, QUIET, just, 0.1)
         b.cap(ch, cx, TOP + 490, "BY JAMESON HODGE (MIT)", 12, QUIET, just, 0.1)
         b.cap(ch, cx, TOP + 516, "MPC PORT BY ANTHONYTHEINVENTOR", 12, QUIET, just, 0.1)
+        b.cap(ch, cx, TOP + 542, "VERSION " + VERSION, 12, QUIET, just, 0.1)
     if page.get("now_next"):
         now_next_block(b, ch, page["now_next"])
     if page.get("left") in ("steps", "notes"):
