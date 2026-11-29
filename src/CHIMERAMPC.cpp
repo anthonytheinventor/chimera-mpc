@@ -178,6 +178,7 @@ constexpr int kLookMs = 50;        // the helper thread looks this often
 constexpr int kKnobLooks = 6;      // and stays quiet this many looks after a setting moves
 constexpr int kWarmLooks = 20;     // and says nothing to the host until audio has run this many looks (1 s) since a resume
 constexpr int kLatencySteady = 10; // a new latency is told once it has held this many looks (0.5 s)
+constexpr float kLabelStep = 2e-4f; // labelNudge's move: far below a syllable's or line's share of a slot
 constexpr int kHitLooks = 3;       // a hit's pad stays lit this many looks (about 150 ms)
 // the typing cursor's steps: kCursorEnd at the end, each step down one character further back
 constexpr int kCursorEnd = 4096;   // engine/src/texts.rs TEXT_CAP (a slot's most characters)
@@ -424,8 +425,33 @@ public:
     void beginLoad() { loadsActive_.fetch_add(1, std::memory_order_acq_rel); }
 
     // The host started (resume) or stopped (suspend, close) the plugin (the dispatcher's thread;
-    // see chimeraDispatcher): the helper thread speaks to the host only while it is started.
-    void setRunning(bool on) { running_.store(on, std::memory_order_release); }
+    // see chimeraDispatcher): the helper thread speaks to the host only while it is started. On a
+    // stop, this waits (at most 200 ms) for a host call the helper thread had already begun, so
+    // none reaches the host after its suspend or close has returned: the helper counts itself in
+    // (hostCalls_) before it looks at running_, and this clears running_ before it looks at the
+    // count (all sequentially consistent), so one of the two always sees the other.
+    void setRunning(bool on)
+    {
+        running_.store(on);
+        if (on) return;
+        for (int i = 0; i < 200 && hostCalls_.load() > 0; ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+
+    // The helper thread's calls to the host: made only while the host has the plugin started, and
+    // counted while they run (see setRunning).
+    void report(int index)
+    {
+        hostCalls_.fetch_add(1);
+        if (running_.load()) notifyHostParameterChanged(index);
+        hostCalls_.fetch_sub(1);
+    }
+    void reportLatency(int samples)
+    {
+        hostCalls_.fetch_add(1);
+        if (running_.load()) setLatency(samples);
+        hostCalls_.fetch_sub(1);
+    }
     void endLoad()
     {
         loadsDone_.fetch_add(1, std::memory_order_release);   // before the count drops: a block
@@ -745,20 +771,33 @@ private:
     }
 
     // A label knob (Start Syl, Start Line) whose words changed while its value did not: the MPC
-    // redraws a knob's text only when its value moves, so this moves it by one step of a float
-    // (alternately up and down, away from the ends) and reports it. The label rounds to the
-    // nearest syllable or line, so the knob still names the same one, and the engine moves its
-    // cursor only when the syllable or line changes. seen[] takes the new value, so the move does
-    // not count as a knob sweep. (The helper thread's.)
+    // redraws a knob's text only when its value moves, so this moves it a little (kLabelStep),
+    // in the direction that keeps the label naming the same syllable or line (it rounds to the
+    // nearest), alternately up and down so it does not wander, and reports it. The engine moves
+    // its cursor only when the syllable or line changes, so a song or speech goes on where it is.
+    // The step is a plain number, not one float step: a host that flushes tiny values to zero (the
+    // 32-bit MPCs) would see no move. seen[] takes the new value, so the move does not count as a
+    // knob sweep. (The helper thread's.)
     void labelNudge(int index, bool& up, float* seen)
     {
+        const bool lines = index == kStartLine;
+        const int slot = getInt(lines ? kSpeech : kLyrics);
         const float v = getNormalised(index);
-        if (v <= 0.0f) up = true;
-        else if (v >= 1.0f) up = false;
-        setNormalised(index, std::nextafter(v, up ? 1.0f : 0.0f));
-        up = !up;
-        seen[index] = get(index);
-        notifyHostParameterChanged(index);
+        char was[64] = {}, now[64] = {};
+        cm_texts_label(texts_, lines ? 1 : 0, slot, v, (uint8_t*)was, sizeof was);
+        for (int attempt = 0; attempt < 2; ++attempt, up = !up)
+        {
+            const float w = std::min(1.0f, std::max(0.0f, v + (up ? kLabelStep : -kLabelStep)));
+            if (w == v) continue;
+            std::memset(now, 0, sizeof now);
+            cm_texts_label(texts_, lines ? 1 : 0, slot, w, (uint8_t*)now, sizeof now);
+            if (std::strcmp(was, now) != 0) continue;
+            setNormalised(index, w);
+            up = !up;
+            seen[index] = get(index);
+            report(index);
+            return;
+        }
     }
 
     // The helper thread: every 50 ms it moves the face's display parameters to what the voice is
@@ -793,7 +832,9 @@ private:
         int lastStepCount = stepCount_.load(std::memory_order_acquire), shownStep = -1, stepLooks = 0;
         int shownNote = -1;
         int lastNowNext = -1;
-        uint32_t lastLabels = 0;
+        // what the host saw as it opened the plugin: the labels before the worker planned the
+        // texts (it plans them within the first second, inside the warm-up)
+        uint32_t lastSylLabels = 0, lastLineLabels = 0;
         int lastLyricsSlot = -1, lastSpeechSlot = -1;
         bool sylUp = true, lineUp = true;
         uint32_t lastProcessed = 0;
@@ -821,8 +862,8 @@ private:
                 // now count as seen, so values the host set while opening are not a knob sweep
                 ++warmLooks;
                 for (int i = 0; i < kNumParams; ++i) seen[i] = get(i);
-                // the host read the labels as it opened the plugin: only later changes redraw them
-                lastLabels = cm_texts_label_generation(texts_);
+                // the slots the host opened the plugin on (the labels' baselines stay as the host
+                // read them, so the texts planned meanwhile are shown once the warm-up is over)
                 lastLyricsSlot = getInt(kLyrics);
                 lastSpeechSlot = getInt(kSpeech);
                 continue;
@@ -865,13 +906,13 @@ private:
                     lastShown[s] = frame;
                     again[s] = kResendLooks;
                     setNormalised(index, (float)frame / (float)(frames - 1));
-                    notifyHostParameterChanged(index);
+                    report(index);
                 }
                 for (int s = 0; s < kStrips; ++s)
                 {
                     if (again[s] <= 0 || --again[s] % kResendEvery != 0 || budget <= 0) continue;
                     --budget;
-                    notifyHostParameterChanged(s == 0 ? kVisVelum : kVisJaw + s - 1);
+                    report(s == 0 ? kVisVelum : kVisJaw + s - 1);
                 }
                 stripTurn_ = (stripTurn_ + 1) % kStrips;
             }
@@ -891,16 +932,16 @@ private:
             if (latStable >= kLatencySteady && knobLooks == 0 && wantLatency != latencyTold_.load(std::memory_order_relaxed))
             {
                 latencyTold_.store(wantLatency, std::memory_order_relaxed);
-                setLatency(wantLatency);
+                reportLatency(wantLatency);
             }
             const int typed = (int)(previewWrites_.load(std::memory_order_relaxed) % 1024u);
             if (typed != lastTyped)
             {
                 lastTyped = typed;
                 setNormalised(kTyped, (float)typed / 1023.0f);
-                notifyHostParameterChanged(kTyped);
+                report(kTyped);
                 setNormalised(kTyped2, (float)typed / 1023.0f);
-                notifyHostParameterChanged(kTyped2);
+                report(kTyped2);
             }
             // Now and Next (what comes next on SING and SPEAK): their values move so the host reads
             // the new texts; held back while a setting moves (notes would otherwise report several
@@ -911,31 +952,32 @@ private:
             {
                 lastNowNext = nowNext;
                 setNormalised(kNow, (float)nowNext / 1023.0f);
-                notifyHostParameterChanged(kNow);
+                report(kNow);
                 setNormalised(kNext, (float)nowNext / 1023.0f);
-                notifyHostParameterChanged(kNext);
+                report(kNext);
             }
             // the Start Syl and Start Line labels name a syllable or line of their slot: redrawn
-            // once another slot is picked (Lyrics, Speech) or a slot is planned again (typed), and
-            // held while a setting moves. The MPC redraws a knob's text only when its value moves,
-            // so the knob moves by the smallest step there is (labelNudge), which lands on the same
-            // syllable or line
-            const uint32_t labels = cm_texts_label_generation(texts_);
+            // once another slot is picked (Lyrics, Speech) or the slot's syllables or lines change
+            // (typed, planned), each knob only for its own, and held while a setting moves. The MPC
+            // redraws a knob's text only when its value moves, so the knob moves a little
+            // (labelNudge) and still names the same syllable or line
+            const uint32_t sylLabels = cm_texts_label_generation(texts_, 0), lineLabels = cm_texts_label_generation(texts_, 1);
             const int lyricsSlot = getInt(kLyrics), speechSlot = getInt(kSpeech);
-            if (knobLooks == 0 && (labels != lastLabels || lyricsSlot != lastLyricsSlot || speechSlot != lastSpeechSlot))
+            if (knobLooks == 0)
             {
-                if (labels != lastLabels || lyricsSlot != lastLyricsSlot) labelNudge(kStartSyl, sylUp, seen);
-                if (labels != lastLabels || speechSlot != lastSpeechSlot) labelNudge(kStartLine, lineUp, seen);
-                lastLabels = labels;
+                if (sylLabels != lastSylLabels || lyricsSlot != lastLyricsSlot) labelNudge(kStartSyl, sylUp, seen);
+                if (lineLabels != lastLineLabels || speechSlot != lastSpeechSlot) labelNudge(kStartLine, lineUp, seen);
+                lastSylLabels = sylLabels;
+                lastLineLabels = lineLabels;
                 lastLyricsSlot = lyricsSlot;
                 lastSpeechSlot = speechSlot;
             }
             // Learn's result, at once (it is not a knob sweep)
-            if (padLearned_.exchange(false, std::memory_order_acq_rel)) notifyHostParameterChanged(kPadNotes);
+            if (padLearned_.exchange(false, std::memory_order_acq_rel)) report(kPadNotes);
             // a Learn button switched the mode to Beatbox: the mode chips show it at once
-            if (modeSwitched_.exchange(false, std::memory_order_acq_rel)) notifyHostParameterChanged(kMode);
+            if (modeSwitched_.exchange(false, std::memory_order_acq_rel)) report(kMode);
             // the MPC's tempo came into Tempo (Follow Host): shown once settings rest
-            if (knobLooks == 0 && tempoFollowed_.exchange(false, std::memory_order_acq_rel)) notifyHostParameterChanged(kTempo);
+            if (knobLooks == 0 && tempoFollowed_.exchange(false, std::memory_order_acq_rel)) report(kTempo);
             // the last note played, in Beatbox (BEATBOX shows it): reported when it changes (the
             // same pad again changes nothing), held while a setting moves, as the pads are
             const int note = lastNote_.load(std::memory_order_relaxed);
@@ -943,7 +985,7 @@ private:
             {
                 shownNote = note;
                 set(kLastNote, (float)(note + 1));
-                notifyHostParameterChanged(kLastNote);
+                report(kLastNote);
             }
             // a drum hit lights its pad for a moment
             const int hits = hitCount_.load(std::memory_order_acquire);
@@ -978,7 +1020,7 @@ private:
             {
                 shownStep = litStep;
                 set(kStepLit, (float)litStep);
-                notifyHostParameterChanged(kStepLit);
+                report(kStepLit);
             }
             if (dark)
             {
@@ -1001,7 +1043,7 @@ private:
             {
                 shownHit = lit;
                 set(kHit, (float)lit);
-                notifyHostParameterChanged(kHit);
+                report(kHit);
             }
         }
     }
@@ -1143,7 +1185,8 @@ private:
     // their point on the timeline; the other modes play at once (0)
     static int latencyFor(int mode, double rate) { return (mode == 3 || mode == 0) ? (int)std::lround(cm_beat_latency() * rate) : 0; }
     std::atomic<int> latencyTold_{0};   // what the host was last given (prepare, then the helper thread)
-    std::atomic<bool> running_{false};  // between the host's resume and its suspend or close
+    std::atomic<bool> running_{false};
+    std::atomic<int> hostCalls_{0};     // the helper thread's host calls in progress (see setRunning)  // between the host's resume and its suspend or close
     int lastTyping_ = -1;   // the audio thread's: Type Into and Type Slot as last seen
     static constexpr int kTapQueue = 64;
     static int tapSlot(int index) { return index == kKey ? 0 : index == kPad ? 1 : index == kConsonant ? 2 : 3; }

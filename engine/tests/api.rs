@@ -649,6 +649,38 @@ fn breathe_drones_at_the_pitch_control_after_a_key() {
     assert!((again - 110.0).abs() < 4.0, "Breathe on again drones at the last key's pitch: {again:.1} Hz");
 }
 
+/// The same when a held key ends without its note-off: all notes off (the host's reset, a state or
+/// program load), MIDI CC 123, or the sequence stopping.
+#[test]
+fn breathe_drones_at_the_pitch_control_after_notes_are_stopped() {
+    let ends: [(&str, fn(&mut Rig)); 3] = [
+        ("all notes off", |r| cm_all_notes_off(r.h)),
+        ("CC 123", |r| cm_midi(r.h, 0xB0, 123, 0)),
+        ("transport stop", |r| {
+            cm_transport(r.h, 1, 1, 120.0, 1, 0.0, 128);
+            r.render(0.2);
+            cm_transport(r.h, 0, 1, 120.0, 1, 0.0, 128);
+        }),
+    ];
+    for (what, end) in ends {
+        let mut r = Rig::new();
+        r.set(p::MODE, 1.0);
+        r.set(p::VIBRATO, 0.0);
+        r.set(p::PITCH, 110.0);
+        r.set(p::BREATHE, 1.0);
+        r.render(0.5);
+        cm_midi(r.h, 0x90, 69, 100); // A4 held
+        r.render(0.6);
+        end(&mut r);
+        r.render(1.0);
+        let a = r.out.len();
+        r.render(0.4);
+        let after = pitch_of(&r.out[a..]);
+        println!("Breathe after {what}: {after:.1} Hz");
+        assert!((after - 110.0).abs() < 4.0, "after {what} the drone stays at the key's pitch: {after:.1} Hz");
+    }
+}
+
 #[test]
 fn breathe_off_in_play_stops_the_voice() {
     let mut r = Rig::new();
@@ -1774,8 +1806,13 @@ fn start_knobs_are_positions_with_labels() {
     r.set(p::START_SYL, 1.0);
     r.render(0.05);
     assert_eq!(now_next(&r).1, "air");
-    let g = cm_texts_label_generation(t);
-    assert!(g > 0);
+    let (gs, gl) = (cm_texts_label_generation(t, 0), cm_texts_label_generation(t, 1));
+    assert!(gs > 0 && gl > 0, "syllables {gs}, lines {gl}");
+    // a speech plan that names the same lines (another Speech Rate) does not move either: the
+    // plugin would have the host redraw both knobs for nothing
+    r.set(p::SPEECH_RATE, 1.5);
+    r.render(1.5);
+    assert_eq!((cm_texts_label_generation(t, 0), cm_texts_label_generation(t, 1)), (gs, gl));
     cm_free(r.h);
     std::mem::forget(r);
     cm_texts_free(t);

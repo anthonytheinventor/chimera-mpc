@@ -30,7 +30,7 @@ int cm_texts_load(const void* texts, const uint8_t* data, int len);
 // NUL-terminated into out; returns its length (the host's thread: it locks the bank).
 int cm_texts_label(const void* texts, int lines, int slot, float position, uint8_t* out, int cap);
 // Moves when those labels change (a slot planned again).
-uint32_t cm_texts_label_generation(const void* texts);
+uint32_t cm_texts_label_generation(const void* texts, int lines);   /* 0 Start Syl's syllables, 1 Start Line's lines */
 // The typed slot's end ("_" for the cursor) into out (NUL-terminated); returns a serial that
 // moves whenever it changes. The audio thread.
 uint32_t cm_text_preview(ChimeraMpc* engine, uint8_t* out, int cap);

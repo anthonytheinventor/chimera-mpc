@@ -1500,6 +1500,8 @@ impl ChimeraMpc {
             let now = self.engine.clock();
             self.engine.release_at(HUM_TAG, now);
         }
+        // no key down any more: Breathe's drone (if on) goes back to the Pitch control's pitch
+        self.drone_pitch();
         self.update_gate();
     }
 
@@ -1813,11 +1815,11 @@ pub extern "C" fn cm_texts_label(t: *const TextBankHandle, lines: i32, slot: i32
     .unwrap_or(0)
 }
 
-/// Moves when the knobs' labels change (a slot planned again), so the plugin has the host read
-/// them again.
+/// Moves when a knob's labels change (a slot planned again with other syllables or lines), so
+/// the plugin has the host read them again: lines 0 = Start Syl's syllables, 1 = Start Line's lines.
 #[unsafe(no_mangle)]
-pub extern "C" fn cm_texts_label_generation(t: *const TextBankHandle) -> u32 {
-    bank_of(t).and_then(|b| b.lock().ok().map(|b| b.label_generation as u32)).unwrap_or(0)
+pub extern "C" fn cm_texts_label_generation(t: *const TextBankHandle, lines: i32) -> u32 {
+    bank_of(t).and_then(|b| b.lock().ok().map(|b| b.label_generation[(lines != 0) as usize] as u32)).unwrap_or(0)
 }
 
 /// A project's typed texts (as cm_texts_save wrote them). Returns 1 if they were ours. The host's

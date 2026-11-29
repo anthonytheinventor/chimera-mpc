@@ -147,15 +147,31 @@ fn read_text(content: Option<&str>, name: &str) -> String {
     content.and_then(|c| std::fs::read_to_string(Path::new(c).join(name)).ok()).unwrap_or_default()
 }
 
-fn load_g2p(content: Option<&str>) -> EnglishG2P {
+/// The pronouncing dictionary, or letter-to-sound rules without it. It is unpacked a piece at a
+/// time and left unread once `quit` is raised (the engine is being freed and waits for this
+/// thread); CHIMERA's own `load_dict` then builds the table in one go.
+fn load_g2p(content: Option<&str>, quit: &AtomicBool) -> EnglishG2P {
     let mut g = EnglishG2P::new();
     if let Some(gz) = content.and_then(|c| std::fs::read(Path::new(c).join("cmudict.txt.gz")).ok()) {
-        let mut text = String::new();
-        if flate2::read::GzDecoder::new(&gz[..]).read_to_string(&mut text).is_ok() {
+        let mut raw = Vec::with_capacity(gz.len() * 4);
+        let mut dec = flate2::read::GzDecoder::new(&gz[..]);
+        let mut chunk = vec![0u8; 256 * 1024];
+        loop {
+            if quit.load(Ordering::Relaxed) {
+                return g;
+            }
+            match dec.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => raw.extend_from_slice(&chunk[..n]),
+                Err(_) => return g,
+            }
+        }
+        if let Ok(text) = String::from_utf8(raw)
+            && !quit.load(Ordering::Relaxed)
+        {
             g.load_dict(&text);
         }
     }
-    // without the dictionary, letter-to-sound rules
     g
 }
 
@@ -309,13 +325,20 @@ fn set_labels(texts: &Texts, syllables: Option<&SylTexts>, lines: Option<&Vec<Ve
             Ok(b) => b,
             Err(p) => p.into_inner(),
         };
+        // a table moves its generation only when it really changed: a speech plan (Speech Rate,
+        // IPA) that names the same lines does not have the host redraw the labels
         if let Some(s) = s.as_mut() {
-            std::mem::swap(&mut b.syllable_labels, s);
+            if b.syllable_labels != *s {
+                std::mem::swap(&mut b.syllable_labels, s);
+                b.label_generation[0] += 1;
+            }
         }
         if let Some(l) = l.as_mut() {
-            std::mem::swap(&mut b.line_labels, l);
+            if b.line_labels != *l {
+                std::mem::swap(&mut b.line_labels, l);
+                b.label_generation[1] += 1;
+            }
         }
-        b.label_generation += 1;
     }
     drop((s, l));
 }
@@ -347,7 +370,7 @@ fn run(hub: &Hub, fs: f64, content: Option<&str>, texts: &Texts) {
     if quitting() {
         return;
     }
-    let g2p = load_g2p(content);
+    let g2p = load_g2p(content, &hub.quit);
     if quitting() {
         return;
     }

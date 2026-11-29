@@ -23,6 +23,13 @@ P=$(cd "$(dirname "$0")/.." && pwd)
 F="anthonytheinventor - VST - CHIMERA MPC"
 [ -d "$P/build/$F" ] || { echo "no build folder: run the SDK build first" >&2; exit 1; }
 grep -q "\"version\": \"$V\"" "$P/build/$F/plugin.json" || { echo "the build folder is not version $V" >&2; exit 1; }
+# a build of the same version made before the last change would pass the line above: its skin must
+# show this version, and its binaries must be newer than every source file
+grep -q "VERSION $V" "$P/build/$F/Plugin Skins/TUI.json" || { echo "the build's skin does not say VERSION $V: run tools/make_skin.py and build again" >&2; exit 1; }
+for so in "$P/build/$F/VST/"*.so; do
+    newer=$(find "$P/src" "$P/engine/src" "$P/skins" "$P/plugin.json" -newer "$so" -type f | head -3)
+    [ -z "$newer" ] || { echo "$(basename "$so") is older than $(echo $newer | tr '\n' ' '): build again" >&2; exit 1; }
+done
 
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 mkdir -p "$W/omp" "$W/out"

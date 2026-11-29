@@ -126,8 +126,9 @@ pub struct TextBank {
     /// syllables as the screen shows them, and each speech slot's lines that say something
     pub syllable_labels: Vec<Vec<String>>,
     pub line_labels: Vec<Vec<String>>,
-    /// moves when those change
-    pub label_generation: u64,
+    /// moves when those change: [0] the syllables (Start Syl), [1] the lines (Start Line), each
+    /// only when its table really changed
+    pub label_generation: [u64; 2],
     /// the text files have been read in
     pub filled: bool,
 }
@@ -146,6 +147,8 @@ pub fn position_index(position: f32, n: usize) -> usize {
 
 /// The most characters of a syllable's or line's text a knob's label shows (then "…").
 const LABEL_CHARS: usize = 9;
+/// The most bytes of a knob's whole label: the framework's display text holds 31 (mpc_plugin.h kStr).
+const LABEL_BYTES: usize = 31;
 
 /// Where the preview's row starting at byte `s` ends: after its last space when more than
 /// ROW_CHARS characters are left (or after ROW_CHARS characters when it has none), else at the end.
@@ -163,7 +166,7 @@ fn row_end(text: &str, s: usize) -> usize {
 }
 
 pub fn new_bank() -> Texts {
-    Arc::new(Mutex::new(TextBank { slots: slot_table(), original: slot_table(), edited: [[false; SLOTS]; 2], generation: [0; 2], syllable_labels: Vec::new(), line_labels: Vec::new(), label_generation: 0, filled: false }))
+    Arc::new(Mutex::new(TextBank { slots: slot_table(), original: slot_table(), edited: [[false; SLOTS]; 2], generation: [0; 2], syllable_labels: Vec::new(), line_labels: Vec::new(), label_generation: [0; 2], filled: false }))
 }
 
 impl TextBank {
@@ -254,11 +257,18 @@ impl TextBank {
         let Some(texts) = table.get(slot.min(SLOTS - 1)) else { return "1".to_string() };
         let i = position_index(position, texts.len());
         let Some(text) = texts.get(i) else { return "1".to_string() };
-        let mut shown: String = text.chars().take(LABEL_CHARS).collect();
-        if text.chars().count() > LABEL_CHARS {
-            shown.push('…');
+        // at most LABEL_CHARS characters, and the whole label within the framework's 31 bytes of
+        // display text (it cuts there, which would split a character such as a kana or the "…")
+        let total = text.chars().count();
+        let mut take = total.min(LABEL_CHARS);
+        loop {
+            let shown: String = text.chars().take(take).collect();
+            let label = if take < total { format!("{} {}…", i + 1, shown.trim_end()) } else { format!("{} {}", i + 1, shown.trim_end()) };
+            if label.len() <= LABEL_BYTES || take == 0 {
+                return label;
+            }
+            take -= 1;
         }
-        format!("{} {}", i + 1, shown.trim_end())
     }
 
     /// The typed slots, for the project: "CMT1", then per slot target, slot, length (u16 LE), text.
@@ -308,5 +318,25 @@ impl TextBank {
             i += n;
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A knob's label stays within the framework's 31 bytes of display text, cut on a character
+    /// (review 2026-11-29: a kana line made 32 bytes, and the framework split the "…").
+    #[test]
+    fn a_label_fits_the_framework_display_text() {
+        let t = new_bank();
+        let mut b = t.lock().unwrap();
+        b.line_labels = vec![vec!["あいうえおかきくけこさしすせそ".to_string()]];
+        let kana = b.label(true, 0, 0.0);
+        assert!(kana.len() <= LABEL_BYTES && kana.ends_with('…'), "{kana:?} ({} bytes)", kana.len());
+        b.syllable_labels = vec![vec!["Hel".to_string(), "lo".to_string()]];
+        assert_eq!(b.label(false, 0, 0.0), "1 Hel");
+        b.line_labels = vec![vec!["Can you hear me?".to_string()]];
+        assert_eq!(b.label(true, 0, 0.0), "1 Can you h…");
     }
 }
