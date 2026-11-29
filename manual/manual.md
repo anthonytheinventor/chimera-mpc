@@ -317,7 +317,7 @@ In Speak, each note says the next line of the chosen text. Speak plans a whole l
 
 ## Where the lines come from
 
-Speak has eight speech slots. **Speech** picks the slot and **Start Line** where in it Speak starts. The slots start with the eight blocks of `Content/speech.txt`; a block can hold several lines, and each note says the next one:
+Speak has eight speech slots. **Text Slot** picks the slot and **Start Line** where in it Speak starts. The slots start with the eight blocks of `Content/speech.txt`; a block can hold several lines, and each note says the next one:
 
 | Slot | Lines |
 |---|---|

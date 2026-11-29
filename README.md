@@ -114,7 +114,7 @@ A note sings one held vowel at its pitch. Play legato: the last key held sets th
 
 Each note says the next line of the chosen text.
 
-- **Speech** picks one of eight blocks of lines in `Content/speech.txt` (blocks are separated by a blank
+- **Text Slot** picks one of eight blocks of lines in `Content/speech.txt` (blocks are separated by a blank
   line). **Start Line** sets where it starts (its turn covers the slot's lines, and it shows the
   line it lands on) and **Speech Rate** how fast it talks.
 - C3 speaks at the body's natural pitch. Other keys move the whole line up or down, up to two octaves.
@@ -204,7 +204,7 @@ sings) and **Type Slot** (1 to 8), then type on the keyboard.
 - To fix something earlier, tap the text box and turn the data wheel: the cursor (a thin |) moves a
   character at a time, and the keys type and Del deletes there. Picking another slot puts it back at the
   end.
-- Type Slot and the slot that plays move together (Speech on the SPEAK page, or Lyrics on SING while
+- Type Slot and the slot that plays move together (Text Slot on the SPEAK page, or Lyrics on SING while
   typing for Sing), so the words on the WORDS page are the ones you hear.
 - The keyboard types while the MPC's sequence is stopped, so taps recorded as automation never type
   again on playback.

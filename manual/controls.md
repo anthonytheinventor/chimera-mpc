@@ -204,7 +204,7 @@ what: Where Sing starts in the lyrics. Its readout shows the syllable it lands o
 - Sing goes back to it when you turn it, and with Restart on, each time the sequence starts.
 range: The slot's first syllable to its last
 
-## Speech
+## Text Slot
 what: Picks one of the eight speech slots that Speak says.
 - The slots start with the eight blocks of `Content/speech.txt` (a blank line ends each block). Type over any of them on the WORDS page.
 range: Slots 1 to 8

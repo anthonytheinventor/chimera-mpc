@@ -244,7 +244,7 @@ public:
         addParam(mpc::boolParam ("mpe",          "MPE",         false));
         addParam(mpc::choiceParam("lyrics_slot", "Lyrics",      {"1", "2", "3", "4", "5", "6", "7", "8"}, 0));
         addParam(mpc::floatParam("start_syl",    "Start Syl",   0.0f, 1.0f, 0.0f, "", 3));
-        addParam(mpc::choiceParam("speech_slot", "Speech",      {"1", "2", "3", "4", "5", "6", "7", "8"}, 0));
+        addParam(mpc::choiceParam("speech_slot", "Text Slot",   {"1", "2", "3", "4", "5", "6", "7", "8"}, 0));
         addParam(mpc::floatParam("start_line",   "Start Line",  0.0f, 1.0f, 0.0f, "", 3));
         addParam(mpc::floatParam("speech_rate",  "Speech Rate", 0.5f, 1.8f, 1.0f, "x", 2));
         addParam(mpc::boolParam ("ipa",          "IPA",         false));

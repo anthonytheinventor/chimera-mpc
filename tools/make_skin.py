@@ -162,7 +162,7 @@ def dim(c, o):
 # --------------------------------------------------------------------------------------------
 # Pages (design.md B.2 / B.4 / B.5). "groups" are CHIMERA's pages of four: (title, [4 names]).
 # --------------------------------------------------------------------------------------------
-SPEAK_GROUPS = [("SPEAK", ["Speech Rate", "Start Line", "Speech", "IPA"]), ("VOICE", ["Breath", "Pressed", "Bright", "Glide"]),
+SPEAK_GROUPS = [("SPEAK", ["Speech Rate", "Start Line", "Text Slot", "IPA"]), ("VOICE", ["Breath", "Pressed", "Bright", "Glide"]),
                 ("TONE", ["Breathy", "Rough", "Fry", "Ring"]), ("SHAPE", ["Jaw", "Lips Open", "Larynx", "Soft Palate"])]
 PAGES = [
     {"name": "SING", "fn": 0, "sub": 0, "mode": 0, "right": "face", "sub_word": "SINGING", "now_next": "sing",
@@ -205,7 +205,7 @@ MOMENTARY = {"Speak"}      # back to off when the finger lifts: each tap acts on
 BODIES = ["MALE", "FEMALE", "CHILD", "BLEND"]
 BODY_CAPTIONS = ["ADULT MALE", "ADULT FEMALE", "CHILD", "BLEND"]
 UNITS = {"ct": "CENTS", "cmH2O": "CMH2O", "dB": "DB", "x": "X"}
-UNIT_OVERRIDE = {"Lyrics": "SLOT", "Speech": "SLOT", "Type Slot": "SLOT", "Start Syl": "SYLLABLE", "Start Line": "LINE"}
+UNIT_OVERRIDE = {"Lyrics": "SLOT", "Text Slot": "SLOT", "Type Slot": "SLOT", "Start Syl": "SYLLABLE", "Start Line": "LINE"}
 PAD_SOUNDS = ["B", "t", "Pf", "K", "^K", "!", "P!", "tss", "kch", "m"]   # the Step choices after "."
 PADS = [("KICK", "B"), ("HAT", "t"), ("SNARE", "Pf"), ("RIM", "K"), ("INWARD", "^K"),
         ("CLICK", "!"), ("POP", "P!"), ("OPEN HAT", "tss"), ("CRASH", "kch"), ("HUM", "m")]

@@ -23677,13 +23677,13 @@
                             "version": 2,
                             "componentData": {
                                 "version": 1,
-                                "name": "cap SPEECH",
+                                "name": "cap TEXT SLOT",
                                 "type": "Image",
                                 "data": {
                                     "version": 2,
                                     "imageType": "Regular",
                                     "colour": "0",
-                                    "image": "t_cap_96b076.png"
+                                    "image": "t_cap_9f70f7.png"
                                 }
                             },
                             "handle remapping": {
@@ -23696,7 +23696,7 @@
                                 "showWhenDataModelInvalid": "Show",
                                 "whenVisible": "Always",
                                 "boundsType": "Absolute",
-                                "bounds": "56 353 73 25"
+                                "bounds": "47 352 90 26"
                             }
                         },
                         {
@@ -23729,7 +23729,7 @@
                             "version": 2,
                             "componentData": {
                                 "version": 1,
-                                "name": "Speech",
+                                "name": "Text Slot",
                                 "type": "chimKnob full 160 134 2 knob overlay",
                                 "data": {
                                     "version": 1,
@@ -27724,13 +27724,13 @@
                             "version": 2,
                             "componentData": {
                                 "version": 1,
-                                "name": "cap SPEECH",
+                                "name": "cap TEXT SLOT",
                                 "type": "Image",
                                 "data": {
                                     "version": 2,
                                     "imageType": "Regular",
                                     "colour": "0",
-                                    "image": "t_cap_96b076.png"
+                                    "image": "t_cap_9f70f7.png"
                                 }
                             },
                             "handle remapping": {
@@ -27743,7 +27743,7 @@
                                 "showWhenDataModelInvalid": "Show",
                                 "whenVisible": "Always",
                                 "boundsType": "Absolute",
-                                "bounds": "56 353 73 25"
+                                "bounds": "47 352 90 26"
                             }
                         },
                         {
@@ -27776,7 +27776,7 @@
                             "version": 2,
                             "componentData": {
                                 "version": 1,
-                                "name": "Speech",
+                                "name": "Text Slot",
                                 "type": "chimKnob full 160 134 2 knob overlay",
                                 "data": {
                                     "version": 1,
