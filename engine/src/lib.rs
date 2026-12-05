@@ -20,6 +20,8 @@
 
 mod close_mic;
 pub mod face;
+pub mod head;
+pub mod live;
 pub mod texts;
 mod worker;
 
@@ -2325,4 +2327,128 @@ pub extern "C" fn cm_pad_learn(h: *mut ChimeraMpc, out: *mut i32) {
 pub extern "C" fn cm_failed(h: *const ChimeraMpc) -> i32 {
     // SAFETY: as in guarded
     unsafe { h.as_ref() }.map_or(1, |e| e.failed as i32)
+}
+
+// ---- GPU Face (experimental; see live.rs) ----------------------------------------------------
+
+/// What the audio thread publishes for the GPU Face drawing thread (one per plugin, kept for its
+/// whole life). Free it with `cm_live_snap_free` after the last engine and drawer are gone.
+pub struct LiveSnapHandle;
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cm_live_snap_new() -> *const LiveSnapHandle {
+    catch_unwind(|| Arc::into_raw(Arc::new(live::Snapshot::default())) as *const LiveSnapHandle).unwrap_or(std::ptr::null())
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cm_live_snap_free(s: *const LiveSnapHandle) {
+    if !s.is_null() {
+        // SAFETY: made by cm_live_snap_new, freed once
+        drop(unsafe { Arc::from_raw(s as *const live::Snapshot) });
+    }
+}
+
+/// The audio thread, once a block after `cm_face`: the articulators and the smoothed output level
+/// into the snapshot (atomic stores only, nothing allocated).
+#[unsafe(no_mangle)]
+pub extern "C" fn cm_live_publish(h: *mut ChimeraMpc, s: *const LiveSnapHandle) {
+    if s.is_null() {
+        return;
+    }
+    guarded(h, |e| {
+        // SAFETY: the plugin keeps the snapshot alive while engines publish into it
+        let snap = unsafe { &*(s as *const live::Snapshot) };
+        snap.publish(&e.engine.voice().artic.x, e.face.level);
+    });
+}
+
+/// A drawer for the GPU Face thread: the head in the head box at `scale` px per cm, body cm
+/// (`x0`, `y1`) at the box's top-left corner, mirrored in a box `box_w` px wide when `mirror`.
+#[unsafe(no_mangle)]
+pub extern "C" fn cm_live_new(s: *const LiveSnapHandle, scale: f64, x0: f64, y1: f64, box_w: f64, mirror: i32) -> *mut live::Live {
+    if s.is_null() {
+        return std::ptr::null_mut();
+    }
+    catch_unwind(|| {
+        // SAFETY: a live snapshot from cm_live_snap_new; the drawer takes its own reference
+        let snap = unsafe {
+            Arc::increment_strong_count(s as *const live::Snapshot);
+            Arc::from_raw(s as *const live::Snapshot)
+        };
+        Box::into_raw(Box::new(live::Live::new(snap, live::View { scale, x0, y1, box_w, mirror: mirror != 0 })))
+    })
+    .unwrap_or(std::ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cm_live_free(l: *mut live::Live) {
+    if !l.is_null() {
+        // SAFETY: made by cm_live_new, freed once
+        drop(unsafe { Box::from_raw(l) });
+    }
+}
+
+/// The draw list for the posture now: the number of commands, 0 when nothing changed since the last
+/// build (unless `force`), -1 if it failed. Read it with `cm_live_cmds` and `cm_live_points`.
+#[unsafe(no_mangle)]
+pub extern "C" fn cm_live_build(l: *mut live::Live, force: i32) -> i32 {
+    // SAFETY: a drawer from cm_live_new, used by one thread
+    let Some(lv) = (unsafe { l.as_mut() }) else { return -1 };
+    match catch_unwind(AssertUnwindSafe(|| lv.build(force != 0))) {
+        Ok(true) => lv.cmds.len() as i32,
+        Ok(false) => 0,
+        Err(_) => -1,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cm_live_cmds(l: *const live::Live) -> *const live::Cmd {
+    // SAFETY: a drawer from cm_live_new
+    unsafe { l.as_ref() }.map_or(std::ptr::null(), |lv| lv.cmds.as_ptr())
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cm_live_points(l: *const live::Live) -> *const f32 {
+    // SAFETY: a drawer from cm_live_new
+    unsafe { l.as_ref() }.map_or(std::ptr::null(), |lv| lv.pts.as_ptr())
+}
+
+/// The static picture's draw list (the parts of the head that never move), read like a build's:
+/// the number of commands, -1 if it failed.
+#[unsafe(no_mangle)]
+pub extern "C" fn cm_live_build_static(l: *mut live::Live) -> i32 {
+    // SAFETY: a drawer from cm_live_new, used by one thread
+    let Some(lv) = (unsafe { l.as_mut() }) else { return -1 };
+    catch_unwind(AssertUnwindSafe(|| lv.build_static() as i32)).unwrap_or(-1)
+}
+
+/// Tests only (tools/live_face_test.cpp): put a check posture into the snapshot, as dump_face's
+/// "postures" have them: 0 rest, 1 /ɑ/, 2 /i/, 3 /u/, 4 /p/ (lips shut); `level` the output's mean
+/// square.
+#[unsafe(no_mangle)]
+pub extern "C" fn cm_live_snap_posture(s: *const LiveSnapHandle, which: i32, level: f64) {
+    if s.is_null() {
+        return;
+    }
+    let _ = catch_unwind(|| {
+        use chimera::anatomy::human::{NEUTRAL, rest_tip};
+        use chimera::phonetics::planner::vowel_table;
+        let vowel = |ipa: &str| vowel_table().get("male").and_then(|v| v.get(ipa)).map(|v| v.artic.apply_to(&NEUTRAL)).unwrap_or(NEUTRAL);
+        let mut a = match which {
+            1 => vowel("ɑ"),
+            2 => vowel("i"),
+            3 => vowel("u"),
+            4 => {
+                let mut a = NEUTRAL;
+                a.lip_ap = -0.2;
+                a.jaw = 0.35;
+                a
+            }
+            _ => NEUTRAL,
+        };
+        let tip = rest_tip(a.jaw, a.tb_x, a.tb_y);
+        (a.tt_x, a.tt_y) = (tip.x, tip.y);
+        // SAFETY: a live snapshot from cm_live_snap_new
+        unsafe { &*(s as *const live::Snapshot) }.publish(&a, level);
+    });
 }

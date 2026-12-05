@@ -193,7 +193,7 @@ PAGES = [
     {"name": "WORDS", "fn": 4, "sub": 0, "left": "words", "main": ("SPEAK", "Speak"), "caption": "SAYS THE NEXT LINE"},
     {"name": "BODY", "fn": 5, "sub": 0, "right": "face", "sub_word": "MIDSAGITTAL", "credit": True, "body_chips": True,
      "groups": [("BODY", ["Body", "Female", "Child", "Gain"]), ("SETUP", ["MPE", "Restart", "Whisper", "Breathe"]),
-                ("", [None, None, None, None]), ("", [None, None, None, None])]},
+                ("SCREEN", ["GPU Face", None, None, None]), ("", [None, None, None, None])]},
 ]
 WORDS_ROW = ["Type Into", "Type Slot", "Speech Rate", "Start Line"]
 BIPOLAR = {"Larynx", "Tongue Root"}
@@ -1195,6 +1195,25 @@ def body_caption_strip(word):
     return put("body_%s.png" % slug(word), strip), m, w, h
 
 
+# GPU Face (EXPERIMENTAL, src/live_face.h): while it is on, a black canvas covers the face's layers and
+# the plugin draws the head onto the screen itself. It finds the canvas by its two marker columns,
+# just outside HEAD_BOX on each side, alternating row by row from the top (live_face.h kMark*). The
+# four colours are near black (at most 16 of 255, so they do not show on the screen), and every two
+# of them, and each and black, differ by more than live_face.h near()'s 6 in some channel.
+LIVE_MARK_L = ("000010", "100000")
+LIVE_MARK_R = ("001000", "0b0b0b")
+
+
+def live_canvas():
+    w, h = HEAD_BOX[2] + 2, HEAD_BOX[3]
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 255))
+    px = img.load()
+    for y in range(h):
+        px[0, y] = hexrgb(LIVE_MARK_L[y & 1]) + (255,)
+        px[w - 1, y] = hexrgb(LIVE_MARK_R[y & 1]) + (255,)
+    return put("live_canvas.png", img), (HEAD_BOX[0] - 1, HEAD_BOX[1], w, h)
+
+
 def face_screen(b, ch, page, face):
     params = b.params
     tx = screen(b, ch, SX, TOP, SW, BOT - TOP, "VOCAL TRACT", page=page)
@@ -1207,6 +1226,9 @@ def face_screen(b, ch, page, face):
     for name, f, n, pname, bounds, when in face["layers"]:
         ch.append(film_entry(name, f, n, b.ref(params[pname]).handle, bounds,
                              ("RangedEnabling/%d/%d/%d/%s" % (when + (jaw.handle,))) if when else None))
+    if "GPU Face" in params:
+        f, bounds = live_canvas()
+        ch.append(image_entry("live canvas", f, bounds, when=(1, 2, b.ref(params["GPU Face"]).handle)))
     if page.get("readouts"):
         # the slot readouts under the chin (design.md B.3), as live values of the knobs that set them;
         # TONGUE (nearest vowel) needs a new display parameter and is left for step 2

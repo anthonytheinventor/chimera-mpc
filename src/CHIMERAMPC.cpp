@@ -37,6 +37,7 @@
 
 #include "mpc_plugin.h"
 #include "chimera_mpc.h"
+#include "live_face.h"
 #if defined(__linux__)
 #include <pthread.h>
 #include <sched.h>
@@ -143,6 +144,7 @@ enum ParamIndex
     kPadMap1,                  // Beatbox: pad n's note for Pad 1 Note = Custom (Learn All fills them)
     kPadMap16 = kPadMap1 + 15,
     kHq,                       // HQ: the voices at plain 2x, as CHIMERA's desktop plugin, with fix C (about twice the CPU)
+    kLiveFace,                 // GPU Face (EXPERIMENTAL): the head drawn straight onto the screen as the voice moves (src/live_face.h)
     kNumParams
 };
 
@@ -361,6 +363,13 @@ public:
         }
         // HQ (off by default): plain 2x oversampling instead of the 1x voice and its tone filters (fix C stays)
         addParam(mpc::boolParam("hq", "HQ", false));
+        // GPU Face (experimental, off by default): see src/live_face.h. Not automatable: a setting of the screen.
+        {
+            mpc::Param lf = mpc::boolParam("live_face", "GPU Face", false);
+            lf.automatable = false;
+            addParam(lf);
+        }
+        liveSnap_ = cm_live_snap_new();
         texts_ = cm_texts_new();
 
         // Built-in programs: voices only. Each sets parameters 0-13 (Gain, the voice source, the
@@ -395,8 +404,10 @@ public:
         }
         quitCv_.notify_all();
         if (notifier_.joinable()) notifier_.join();
+        screen_.stop();
         cm_free(engine_.exchange(nullptr));
         cm_texts_free(texts_);
+        cm_live_snap_free(liveSnap_);
     }
 
     // A tap on a momentary control, as the host sets it (any thread): queued for process(). A rise
@@ -656,6 +667,8 @@ public:
         velumFrame_.store(shown[1], std::memory_order_relaxed);
         int layers[kFaceLayers] = {};
         cm_face(e, layers);
+        // GPU Face: the posture for the drawing thread (atomic stores; nothing when it is off)
+        if (get(kLiveFace) >= 0.5f) cm_live_publish(e, liveSnap_);
         for (int i = 0; i < kFaceLayers; ++i) faceNow_[i].store(layers[i], std::memory_order_relaxed);
         hitPad_.store(shown[2], std::memory_order_relaxed);
         hitCount_.store(shown[3], std::memory_order_release);
@@ -847,6 +860,15 @@ private:
             const uint32_t n = processed_.load(std::memory_order_relaxed);
             idleLooks = (n == lastProcessed) ? idleLooks + 1 : 0;
             lastProcessed = n;
+            // GPU Face draws while it is on and the host has the plugin started; the film strips
+            // are reported again when it goes off (they stood still meanwhile)
+            const bool live = get(kLiveFace) >= 0.5f && running_.load(std::memory_order_acquire);
+            if (live && !screen_.on()) screen_.start(liveSnap_);
+            if (!live && screen_.on())
+            {
+                screen_.pause();
+                for (int& l : lastShown) l = -1;
+            }
             if (idleLooks > 3 || !running_.load(std::memory_order_acquire))
             {
                 // no audio for 200 ms, or the host has the plugin stopped: say nothing to the host;
@@ -886,7 +908,7 @@ private:
             // for a few seconds: in Play it is often the only report for a long time, and one the
             // screen misses (the Q-Link window over the face, say) would leave that layer stuck. At
             // most kMaxFaceReports reports a look, new frames first; one left over waits for the next.
-            if (knobLooks == 0)
+            if (knobLooks == 0 && !live)
             {
                 int budget = kMaxFaceReports;
                 auto frameOf = [&](int s, int& index, int& frames)
@@ -1217,6 +1239,8 @@ private:
     uint32_t nowNextSerialSeen_ = 0;   // the audio thread's
     std::atomic<uint32_t> processed_{0};
     std::thread notifier_;
+    const LiveSnapHandle* liveSnap_ = nullptr;   // GPU Face: what process() publishes for the drawing thread
+    lf::Screen screen_;                          // GPU Face's drawing thread (started by the helper thread)
     std::atomic<bool> quit_{false};
     std::mutex quitMutex_;
     std::condition_variable quitCv_;

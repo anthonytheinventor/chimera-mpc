@@ -120,6 +120,37 @@ int cm_hq_ready(const ChimeraMpc* engine);
 void cm_pad_learn(ChimeraMpc* engine, int* out18);
 int cm_failed(const ChimeraMpc* engine);
 
+// ---- GPU Face (experimental; engine/src/live.rs, src/live_face.h) ------------------------------
+// The snapshot: one per plugin, freed after the last engine and drawer. cm_live_publish is for the
+// audio thread, once a block after cm_face (atomic stores only).
+typedef struct LiveSnapHandle LiveSnapHandle;
+typedef struct ChimeraLive ChimeraLive;
+// One draw command (engine/src/live.rs Cmd): kind 0 line, 1 hot line (with a whitish core), 2 the
+// tongue's opaque inside, 3 a line kept inside it; count points from first in the point list (x, y
+// in px from the head box's top-left corner); opacity o0 at the first point to o1 at the last.
+typedef struct ChimeraLiveCmd
+{
+    uint8_t kind, closed, r, g, b, pad[3];
+    float width, o0, o1;
+    uint32_t first, count;
+} ChimeraLiveCmd;
+const LiveSnapHandle* cm_live_snap_new(void);
+void cm_live_snap_free(const LiveSnapHandle* snap);
+void cm_live_publish(ChimeraMpc* engine, const LiveSnapHandle* snap);
+// A drawer (allocates; the drawing thread): scale px per cm, body cm (x0, y1) at the box's
+// top-left, mirrored in a box box_w px wide when mirror.
+ChimeraLive* cm_live_new(const LiveSnapHandle* snap, double scale, double x0, double y1, double box_w, int mirror);
+void cm_live_free(ChimeraLive* live);
+// The moving parts' list for the posture now: the number of commands, 0 if nothing changed since
+// the last build (unless force), -1 on failure.
+int cm_live_build(ChimeraLive* live, int force);
+// The parts that never move (the static picture), once: the number of commands, -1 on failure.
+int cm_live_build_static(ChimeraLive* live);
+const ChimeraLiveCmd* cm_live_cmds(const ChimeraLive* live);
+const float* cm_live_points(const ChimeraLive* live);
+// Tests only: a check posture into the snapshot (0 rest, 1 /ɑ/, 2 /i/, 3 /u/, 4 /p/), level the output mean square.
+void cm_live_snap_posture(const LiveSnapHandle* snap, int which, double level);
+
 #ifdef __cplusplus
 }
 #endif
