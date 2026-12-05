@@ -25,6 +25,7 @@ pub mod head;
 pub mod live;
 mod live_font;
 pub mod live_rich;
+pub mod live3d;
 pub mod texts;
 mod worker;
 

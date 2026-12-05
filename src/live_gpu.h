@@ -67,7 +67,7 @@ enum : GLenum
     GL_DEPTH_STENCIL_ATTACHMENT = 0x821A, GL_DEPTH24_STENCIL8 = 0x88F0, GL_FRAMEBUFFER_COMPLETE = 0x8CD5,
     GL_COLOR_BUFFER_BIT = 0x4000, GL_STENCIL_BUFFER_BIT = 0x0400, GL_DEPTH_BUFFER_BIT = 0x0100,
     GL_BLEND = 0x0BE2, GL_STENCIL_TEST = 0x0B90, GL_SCISSOR_TEST = 0x0C11, GL_DEPTH_TEST = 0x0B71, GL_DITHER = 0x0BD0,
-    GL_ONE = 1, GL_ZERO = 0, GL_ONE_MINUS_SRC_ALPHA = 0x0303, GL_FUNC_ADD = 0x8006,
+    GL_ONE = 1, GL_ZERO = 0, GL_ONE_MINUS_SRC_ALPHA = 0x0303, GL_FUNC_ADD = 0x8006, GL_MAX = 0x8008,
     GL_ALWAYS = 0x0207, GL_EQUAL = 0x0202, GL_KEEP = 0x1E00, GL_INVERT = 0x150A,
     GL_PACK_ALIGNMENT = 0x0D05, GL_PACK_ROW_LENGTH = 0x0D02, GL_FALSE = 0, GL_TRUE = 1,
     GL_R8 = 0x8229, GL_RED = 0x1903, GL_UNPACK_ALIGNMENT = 0x0CF5
@@ -511,10 +511,13 @@ public:
     }
 
     // One frame: the static parts and these moving parts, read back where the picture changed.
-    void frame(const ChimeraLiveCmd* c, int n, const float* pts)
+    // alphas: each point's own opacity, for the commands flagged kPointAlpha (the 3D head, faded with
+    // depth); maxBlend: lines blend by their brightest, not by adding (the 3D head, as CHIMERA's web view)
+    void frame(const ChimeraLiveCmd* c, int n, const float* pts, const float* alphas = nullptr, bool maxBlend = false)
     {
         const double t0 = clk();
         movBatches_.clear(); inst_.clear(); fill_.clear(); text_.clear();
+        maxBlend_ = maxBlend;
         for (int k = 0; k < n; ++k)
         {
             Rect cb;
@@ -524,7 +527,7 @@ public:
                 fill_.assign(p, p + 2 * c[k].count);
             }
             else if (c[k].kind == kText) addText(c[k], pts, cb);
-            else addCmd(c[k], pts, movBatches_, cb);
+            else addCmd(c[k], pts, movBatches_, cb, alphas);
         }
         segs = nStatic_ + (int)(inst_.size() / kFloats);
         tBuild = clk() - t0;
@@ -536,6 +539,9 @@ public:
 
 private:
     static constexpr int kFloats = 24;   // per segment: 6 x vec4
+    static constexpr uint8_t kPointAlpha = 1;   // ChimeraLiveCmd.pad[0]: the points have their own opacities
+    bool maxBlend_ = false;
+    std::vector<float> simpA_;
     static constexpr float kFar = -2.0e4f;
     struct Batch { bool over, clip; int first, count; };
     GlFns f_;
@@ -867,14 +873,14 @@ private:
     // a line's points with the ones that change it by less than 0.25 px left out (Douglas-Peucker),
     // then points closer than 1.5 px to the last kept one too (so three earlier segments always cover
     // a joint's neighbourhood)
-    void simplify(const float* p, int n, bool closed)
+    void simplify(const float* p, int n, bool closed, const float* a = nullptr)
     {
         if (closed && n > 2 && p[0] == p[2 * (n - 1)] && p[1] == p[2 * (n - 1) + 1]) --n;
         keep_.assign((size_t)n, 0);
         if (n > 0) keep_[0] = 1;
         if (n > 1) keep_[(size_t)n - 1] = 1;
         if (n > 2) dp(p, 0, n - 1);
-        simp_.clear();
+        simp_.clear(); simpA_.clear();
         float lx = 0, ly = 0;
         for (int i = 0; i < n; ++i)
         {
@@ -883,6 +889,7 @@ private:
             const bool last = i == n - 1;
             if (!simp_.empty() && !last && (x - lx) * (x - lx) + (y - ly) * (y - ly) < 2.25f) continue;
             simp_.push_back(x); simp_.push_back(y); lx = x; ly = y;
+            if (a) simpA_.push_back(a[i]);
         }
     }
     void dp(const float* p, int a, int b)
@@ -902,11 +909,11 @@ private:
     }
 
     // a command's segments into inst_, in batches by blend
-    void addCmd(const ChimeraLiveCmd& d, const float* pts, std::vector<Batch>& batches, Rect& box)
+    void addCmd(const ChimeraLiveCmd& d, const float* pts, std::vector<Batch>& batches, Rect& box, const float* alphas = nullptr)
     {
         if (d.kind == kFill || d.kind == kText || d.count < 2) return;
         const bool closed = d.closed != 0;
-        simplify(pts + 2 * d.first, (int)d.count, closed);
+        simplify(pts + 2 * d.first, (int)d.count, closed, (alphas && (d.pad[0] & kPointAlpha)) ? alphas + d.first : nullptr);
         const int n = (int)simp_.size() / 2;
         if (n < 2) return;
         const float r = d.r / 255.0f, g = d.g / 255.0f, b = d.b / 255.0f;
@@ -943,6 +950,7 @@ private:
             else { for (int i = 10; i < 18; ++i) v[i] = kFar; }
             v[18] = hw; v[19] = 0;
             v[20] = r; v[21] = g; v[22] = b; v[23] = o0 + (o1 - o0) * t;
+            if (!simpA_.empty()) v[23] *= 0.5f * (simpA_[(size_t)(k % n)] + simpA_[(size_t)((k + 1) % n)]);
             inst_.insert(inst_.end(), v, v + kFloats);
             const float e = hw + 1.5f;
             box = box.unite(Rect{(int)std::floor(std::min(ax, bx) - e), (int)std::floor(std::min(ay, by) - e),
@@ -1001,11 +1009,12 @@ private:
         f_.glUseProgram(pBeam_);
         f_.glUniform2f(uBeamSize_, (float)W, (float)H);
         f_.glEnable(gl::GL_BLEND);
-        f_.glBlendEquation(gl::GL_FUNC_ADD);
+        f_.glBlendEquation(maxBlend_ ? gl::GL_MAX : gl::GL_FUNC_ADD);
         drawBatches(statBatches_, vaStatic_, vbStatic_);
         drawBatches(movBatches_, vaMoving_, vbMoving_);
         if (!text_.empty())
         {
+            f_.glBlendEquation(gl::GL_FUNC_ADD);
             f_.glUseProgram(pText_);
             f_.glUniform2f(uTextSize_, (float)W, (float)H);
             f_.glUniform1f(uTextSpread_, (float)font::kSpread);
@@ -1088,7 +1097,7 @@ public:
     bool init(int, int, bool, std::string& why) { why = "no GPU path on this system"; return false; }
     void shutdown() {}
     void buildStatic(const ChimeraLiveCmd*, int, const float*) {}
-    void frame(const ChimeraLiveCmd*, int, const float*) {}
+    void frame(const ChimeraLiveCmd*, int, const float*, const float* = nullptr, bool = false) {}
 };
 #endif
 

@@ -68,6 +68,21 @@ impl Rig {
         // SAFETY: plain data
         f.write_all(unsafe { std::slice::from_raw_parts(c as *const u8, n as usize * std::mem::size_of::<live::Cmd>()) }).unwrap();
         f.write_all(unsafe { std::slice::from_raw_parts(p as *const u8, np as usize * 8) }).unwrap();
+        // the points' own opacities (the 3D head; 0 when none) and whether the lines blend by max
+        let al = live::cm_live_alphas(self.live);
+        let na = if al.is_null() { 0 } else { np };
+        f.write_all(&na.to_le_bytes()).unwrap();
+        // SAFETY: the drawer fills an opacity for every point up to the last flagged command's; points
+        // past them (2D text) have none, so only as many as the list has are written
+        if na > 0 {
+            let have = unsafe { (*self.live).alphas.len() } as u32;
+            let na = na.min(have);
+            f.write_all(unsafe { std::slice::from_raw_parts(al as *const u8, na as usize * 4) }).unwrap();
+            for _ in na..np {
+                f.write_all(&1.0f32.to_le_bytes()).unwrap();
+            }
+        }
+        f.write_all(&(live::cm_live_blend_max(self.live) as u32).to_le_bytes()).unwrap();
     }
 
     fn static_list(&mut self) {
@@ -85,6 +100,11 @@ impl Rig {
             cm_set_params(self.h, self.params.as_ptr(), p::COUNT as i32);
             cm_render(self.h, buf.as_mut_ptr(), 128);
             cm_face(self.h, face.as_mut_ptr());
+            // RICH_3D=<degrees>: the 3D head at that turn; RICH_3D=sweep turns it from -40 to 120 every 6 s
+            if let Ok(v) = std::env::var("RICH_3D") {
+                let turn = if v == "sweep" { -40.0 + 160.0 * ((self.t % 6.0) / 6.0) as f32 } else { v.parse().unwrap_or(35.0) };
+                live::cm_live_set_view(self.snap as *const LiveSnapHandle, 1, turn);
+            }
             cm_live_publish(self.h, self.snap);
             self.t += 128.0 / FS;
             if self.t >= self.next_frame {

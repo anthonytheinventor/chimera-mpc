@@ -1509,7 +1509,9 @@ private:
     void buildStatic()
     {
         const int n = cm_live_build_static(live_);
-        if (n > 0)
+        // an empty static picture replaces the last one too (the 3D head has none: the 2D head's
+        // parts that never move stayed behind it)
+        if (n >= 0)
         {
             if (useGpu_) gpu_.buildStatic(cm_live_cmds(live_), n, cm_live_points(live_));
             else ras_.buildStatic(cm_live_cmds(live_), n, cm_live_points(live_));
@@ -1529,7 +1531,7 @@ private:
         {
             if (useGpu_)
             {
-                gpu_.frame(cm_live_cmds(live_), n, cm_live_points(live_));
+                gpu_.frame(cm_live_cmds(live_), n, cm_live_points(live_), cm_live_alphas(live_), cm_live_blend_max(live_) != 0);
                 segCpu_ += gpu_.tBuild * 1e-3; submitCpu_ += gpu_.tSubmit * 1e-3; readCpu_ += gpu_.tRead * 1e-3; readPx_ += gpu_.readPx;
                 if (gpu_.TW == ptw_ && gpu_.TH == pth_ && (int)GpuRaster::kTile == kPlaneTile)
                     for (size_t i = 0; i < planeTiles_.size(); ++i) planeTiles_[i] |= gpu_.dirtyTiles[i];

@@ -16,7 +16,8 @@
 //! What the audio thread knows (the airway's telemetry, what is being said) comes through the
 //! snapshot (live.rs Snapshot, Tele, Said); everything else runs on the drawing thread.
 
-use crate::live::{CLIPPED, Cmd, FILL, HOT, LINE, Live, TEXT, View};
+use crate::live::{CLIPPED, Cmd, FILL, HOT, LINE, Live, POINT_ALPHA, TEXT, View};
+use crate::live3d::{Anatomy3D, Camera3, FOV_DEG, Face3, Gaze3, Lines3, View3};
 use crate::live_font::{ADVANCE, RENDER};
 use chimera::anatomy::geom::{Vec2, v};
 use chimera::anatomy::human::{BODY_MALE, HumanArtic, HumanBody, HumanFrame};
@@ -468,6 +469,11 @@ pub struct Rich {
     last_hash: u64,
     /// this build's moving parts, while drawing (the head's handles, the lips' place)
     lips_px: (f32, f32),
+    /// GPU Face's 3D head (the plugin's 3D switch) and its turn (degrees from the side view)
+    pub(crate) three_d: bool,
+    turn: f32,
+    head3d: Anatomy3D,
+    lines3: Lines3,
     /// the info lines as last written, and when (their numbers move 4 times a second: the
     /// desktop writes them every frame, but each picture that changes costs the MPC a frame)
     info: Vec<String>,
@@ -509,6 +515,10 @@ impl Rich {
             frames: 0,
             last_hash: 0,
             lips_px: (0.0, 0.0),
+            three_d: false,
+            turn: 35.0,
+            head3d: Anatomy3D::new(),
+            lines3: Lines3::new(),
             info: Vec::new(),
             info_at: f64::NEG_INFINITY,
             info_for: (-1, -1, 0, false),
@@ -811,6 +821,12 @@ impl Live {
             self.set_body(body);
             r = self.rich.take().unwrap();
         }
+        let (three_d, turn) = self.snap.view();
+        if three_d != r.three_d {
+            r.three_d = three_d;
+            r.static_dirty = true;
+        }
+        r.turn = turn;
         let tele = if r.have_tele { Some(r.tele) } else { None };
         let rng = &mut r.rng;
         r.face.update(tele.as_ref(), elapsed, rng);
@@ -822,6 +838,8 @@ impl Live {
         let (a, _) = self.snap.posture();
         self.cmds.clear();
         self.pts.clear();
+        self.alphas.clear();
+        self.blend_max = false;
         self.draw(&a, 0.0);
         let mut h = 0xcbf2_9ce4_8422_2325u64;
         const _: () = assert!(std::mem::size_of::<Cmd>() % 4 == 0 && std::mem::align_of::<Cmd>() >= 4);
@@ -994,6 +1012,109 @@ impl Live {
             self.readouts(&mut r, &a, &f, tele.as_ref());
             self.mouth_words(&mut r);
         }
+        self.rich = Some(r);
+        self.keep_frame(&a, f, hd);
+    }
+
+    /// The 3D head (live3d.rs, CHIMERA's web view) seen from the Turn knob's angle, in the part of
+    /// the box where the 2D view puts the head: projected here (anatomy3d.ts's camera: 24 degrees,
+    /// 0.2 rad above, the face to the left as the 2D view has it), each point faded by the depth fog,
+    /// the lines blended by their brightest. The readouts and the words at the mouth stay 2D.
+    pub(crate) fn draw_3d(&mut self, a: &HumanArtic) {
+        let a = *a;
+        let (f, hd) = self.compute(&a);
+        let mut r = self.rich.take().unwrap();
+        let (p0, p1) = (self.hp(v(HEAD_X0, HEAD_Y1)), self.hp(v(HEAD_X1, HEAD_Y0)));
+        let (rx0, ry0) = (p0.0.min(p1.0) as f64, p0.1.min(p1.1) as f64);
+        let (rw, rh) = ((p1.0 - p0.0).abs().max(1.0) as f64, (p1.1 - p0.1).abs().max(1.0) as f64);
+        let aspect = rw / rh;
+        let body = r.said.body;
+        let (target, d) = r.head3d.target_and_distance(&body, aspect);
+        // Turn 0: the 2D view's side, the face to the left; 90: the face toward the screen
+        let az = std::f64::consts::PI - (r.turn as f64).clamp(-180.0, 180.0).to_radians();
+        let cam = Camera3 { eye: Anatomy3D::eye_at(target, d, az, 0.2), target };
+        let face = Face3 { puff: r.face.puff, brow: r.face.brow, lid: r.face.lid, look_up: r.face.look_up, nod: 0.0, tilt: 0.0 };
+        let gaze = Gaze3 { pitch: r.gaze.pitch, yaw: r.gaze.yaw };
+        let tele = if r.have_tele { Some(r.tele) } else { None };
+        let mut lines = std::mem::replace(&mut r.lines3, Lines3::new());
+        lines.clear();
+        r.head3d.update(&body, &f, &a, &hd, tele.as_ref(), &face, &gaze, &View3::default(), &cam, r.dt, &mut lines);
+        // the camera's frame and a perspective projection into the head's part of the box
+        let sub = |p: [f64; 3], q: [f64; 3]| [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
+        let dot = |p: [f64; 3], q: [f64; 3]| p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+        let norm = |p: [f64; 3]| {
+            let l = dot(p, p).sqrt().max(1e-9);
+            [p[0] / l, p[1] / l, p[2] / l]
+        };
+        let cross = |p: [f64; 3], q: [f64; 3]| [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+        let fw = norm(sub(cam.target, cam.eye));
+        let right = norm(cross(fw, [0.0, 1.0, 0.0]));
+        let up = cross(right, fw);
+        let half = (FOV_DEG.to_radians() / 2.0).tan();
+        // a world point -> px, and its depth along the view (for the fog)
+        let project_d = |w: [f64; 3]| -> (f32, f32, f64) {
+            let rel = sub(w, cam.eye);
+            let depth = dot(rel, fw);
+            let z = depth.max(1e-3);
+            let nx = dot(rel, right) / (z * half * aspect);
+            let ny = dot(rel, up) / (z * half);
+            ((rx0 + (nx + 1.0) / 2.0 * rw) as f32, (ry0 + (1.0 - ny) / 2.0 * rh) as f32, depth)
+        };
+        let project = |w: [f64; 3]| -> (f32, f32) {
+            let (x, y, _) = project_d(w);
+            (x, y)
+        };
+        // the depth fog (live3d.rs fog_at, from the depth computed with the projection)
+        let (fog_near, fog_far) = r.head3d.fog();
+        let fog = |depth: f64| -> f32 {
+            let t = ((depth - fog_near) / (fog_far - fog_near)).clamp(0.0, 1.0);
+            (1.0 - t * t * (3.0 - 2.0 * t)) as f32
+        };
+        // the same projection in f32 for a level head (no nod, no tilt): its frame is the world's
+        let level = face.nod == 0.0 && face.tilt == 0.0;
+        let f32v = |p: [f64; 3]| [p[0] as f32, p[1] as f32, p[2] as f32];
+        let (eye32, fw32, right32, up32) = (f32v(cam.eye), f32v(fw), f32v(right), f32v(up));
+        let (sx, sy) = ((1.0 / (half * aspect)) as f32, (1.0 / half) as f32);
+        let (ox, oy, hw, hh) = (rx0 as f32, ry0 as f32, (rw / 2.0) as f32, (rh / 2.0) as f32);
+        // to 1/16 px and opacities to 1/256, as emit_px: what eases forever stops changing the picture
+        // (rounded half away from zero through an integer, as f32::round does: the 32-bit MPCs have
+        // no rounding instruction and round() is a library call)
+        let q = |x: f32| ((x * 16.0 + if x >= 0.0 { 0.5 } else { -0.5 }) as i32) as f32 / 16.0;
+        for l in &lines.lines {
+            if l.count < 2 {
+                continue;
+            }
+            let first = self.pts.len() / 2;
+            self.alphas.resize(first, 1.0);
+            let pts = lines.points(l);
+            self.pts.reserve(2 * pts.len());
+            self.alphas.reserve(pts.len());
+            for (p, al) in pts.iter().zip(lines.alphas(l)) {
+                // the head is not nodding or tilting: its frame is the world's, projected in f32
+                let (x, y, depth) = if level {
+                    let rel = [p[0] - eye32[0], p[1] - eye32[1], p[2] - eye32[2]];
+                    let depth = rel[0] * fw32[0] + rel[1] * fw32[1] + rel[2] * fw32[2];
+                    let iz = 1.0 / depth.max(1e-3);
+                    let nx = (rel[0] * right32[0] + rel[1] * right32[1] + rel[2] * right32[2]) * iz * sx;
+                    let ny = (rel[0] * up32[0] + rel[1] * up32[1] + rel[2] * up32[2]) * iz * sy;
+                    (ox + (nx + 1.0) * hw, oy + (1.0 - ny) * hh, depth as f64)
+                } else {
+                    project_d(r.head3d.to_world(*p))
+                };
+                self.pts.push(q(x));
+                self.pts.push(q(y));
+                self.alphas.push(((al * fog(depth) * 256.0 + 0.5) as i32) as f32 / 256.0);
+            }
+            let (cr, cg, cb) = l.rgb;
+            self.cmds.push(Cmd { kind: if l.hot { HOT } else { LINE }, closed: l.closed as u8, r: cr, g: cg, b: cb, pad: [POINT_ALPHA, 0, 0], width: l.width, o0: 1.0, o1: 1.0, first: first as u32, count: l.count });
+        }
+        r.lines3 = lines;
+        self.blend_max = true;
+        // the readouts and the words at the mouth, on top, as in 2D (the lips where the camera sees them)
+        let lips = hd.handle("lips");
+        r.lips_px = project(r.head3d.to_world([lips.x as f32, lips.y as f32, 0.0]));
+        self.readouts(&mut r, &a, &f, tele.as_ref());
+        self.mouth_words(&mut r);
         self.rich = Some(r);
         self.keep_frame(&a, f, hd);
     }

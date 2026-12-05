@@ -135,6 +135,8 @@ typedef struct ChimeraLiveCmd
 const LiveSnapHandle* cm_live_snap_new(void);
 void cm_live_snap_free(const LiveSnapHandle* snap);
 void cm_live_publish(ChimeraMpc* engine, const LiveSnapHandle* snap);
+// The audio thread, with cm_live_publish: GPU Face's view, 3D on or off and the 3D head's turn (degrees).
+void cm_live_set_view(const LiveSnapHandle* snap, int three_d, float turn_degrees);
 // A drawer (allocates; the drawing thread): scale px per cm, body cm (x0, y1) at the box's
 // top-left, mirrored in a box box_w px wide when mirror.
 ChimeraLive* cm_live_new(const LiveSnapHandle* snap, double scale, double x0, double y1, double box_w, int mirror);
@@ -146,6 +148,11 @@ int cm_live_build(ChimeraLive* live, int force);
 int cm_live_build_static(ChimeraLive* live);
 const ChimeraLiveCmd* cm_live_cmds(const ChimeraLive* live);
 const float* cm_live_points(const ChimeraLive* live);
+// Each point's own opacity (one float per point, as cm_live_points' pairs), for the commands whose
+// pad[0] has bit 0 set (the 3D head); null when the list has none.
+const float* cm_live_alphas(const ChimeraLive* live);
+// 1 when the list's lines blend by their brightest instead of adding (the 3D head).
+int cm_live_blend_max(const ChimeraLive* live);
 // GPU Face on the GPU (engine/src/live_rich.rs): the desktop anatomy view's look in a box_w x
 // box_h box; build at `now` (s, the drawing thread's clock); the skin's page under the head (0
 // unknown, 1 SING, 2 PLAY, 3 SPEAK, 4 BEATBOX, 5 NOTES, 6 BODY); 1 when the static picture must be

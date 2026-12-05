@@ -145,6 +145,8 @@ enum ParamIndex
     kPadMap16 = kPadMap1 + 15,
     kHq,                       // HQ: the voices at plain 2x, as CHIMERA's desktop plugin, with fix C (about twice the CPU)
     kLiveFace,                 // GPU Face (EXPERIMENTAL): the head drawn straight onto the screen as the voice moves (src/live_face.h)
+    kFace3D,                   // GPU Face's 3D head (engine/src/live3d.rs, from CHIMERA's web view), shown while GPU Face is on
+    kFaceTurn,                 // the 3D head's turn (degrees from the side view; 90 faces the screen), shown while 3D is on
     kNumParams
 };
 
@@ -367,6 +369,14 @@ public:
             mpc::Param lf = mpc::boolParam("live_face", "GPU Face", false);
             lf.automatable = false;
             addParam(lf);
+        }
+        // GPU Face's 3D head (off by default) and its turn: settings of the screen. The turn is
+        // automatable, so a Q-Link (and a sequence) can turn the head.
+        {
+            mpc::Param p3 = mpc::boolParam("face_3d", "3D", false);
+            p3.automatable = false;
+            addParam(p3);
+            addParam(mpc::floatParam("face_turn", "Turn", -180.0f, 180.0f, 35.0f, "deg", 0));
         }
         liveSnap_ = cm_live_snap_new();
         texts_ = cm_texts_new();
@@ -660,7 +670,11 @@ public:
         int layers[kFaceLayers] = {};
         cm_face(e, layers);
         // GPU Face: the posture for the drawing thread (atomic stores; nothing when it is off)
-        if (get(kLiveFace) >= 0.5f) cm_live_publish(e, liveSnap_);
+        if (get(kLiveFace) >= 0.5f)
+        {
+            cm_live_set_view(liveSnap_, get(kFace3D) >= 0.5f ? 1 : 0, get(kFaceTurn));
+            cm_live_publish(e, liveSnap_);
+        }
         for (int i = 0; i < kFaceLayers; ++i) faceNow_[i].store(layers[i], std::memory_order_relaxed);
         hitPad_.store(shown[2], std::memory_order_relaxed);
         hitCount_.store(shown[3], std::memory_order_release);

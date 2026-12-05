@@ -60,6 +60,9 @@ pub struct Snapshot {
     tele_serial: AtomicU32,
     /// what is being said or sung, the mode, and the body (try_lock on the audio thread)
     pub(crate) said: std::sync::Mutex<crate::live_rich::Said>,
+    /// GPU Face's view: 3D on (1) or off (0), and the 3D head's turn (degrees, f32 bits)
+    view_3d: AtomicU32,
+    view_turn: AtomicU32,
 }
 
 impl Default for Snapshot {
@@ -71,6 +74,8 @@ impl Default for Snapshot {
             tele: std::array::from_fn(|_| AtomicU32::new(0)),
             tele_serial: AtomicU32::new(0),
             said: std::sync::Mutex::new(crate::live_rich::Said::default()),
+            view_3d: AtomicU32::new(0),
+            view_turn: AtomicU32::new(35.0f32.to_bits()),
         };
         s.publish(&NEUTRAL, 0.0);
         s
@@ -88,6 +93,17 @@ impl Snapshot {
     }
     pub(crate) fn read_tele(&self, out: &mut crate::live_rich::Tele) {
         out.load(&self.tele);
+    }
+    /// The audio thread: GPU Face's view (atomic stores only).
+    pub fn set_view(&self, three_d: bool, turn_degrees: f32) {
+        self.view_3d.store(three_d as u32, Ordering::Relaxed);
+        if turn_degrees.is_finite() {
+            self.view_turn.store(turn_degrees.to_bits(), Ordering::Relaxed);
+        }
+    }
+    /// 3D on, and the turn in degrees
+    pub fn view(&self) -> (bool, f32) {
+        (self.view_3d.load(Ordering::Relaxed) != 0, f32::from_bits(self.view_turn.load(Ordering::Relaxed)))
     }
     /// what read() gives, for the GPU drawing
     pub(crate) fn posture(&self) -> (HumanArtic, f64) {
@@ -136,6 +152,8 @@ pub const CLIPPED: u8 = 3;
 /// point) pair a glyph, pen positions on the baseline; width is the size in px, o0 the opacity,
 /// pad[0] 1 = turned half a turn about the anchor, 2 = mirrored about the anchor's x
 pub const TEXT: u8 = 4;
+/// Cmd.pad[0]: the command's points have their own opacities in Live::alphas (the 3D head)
+pub const POINT_ALPHA: u8 = 1;
 
 /// One draw command: `count` points from `first` in the point list (x, y pairs, screen px from the
 /// head box's top-left corner); width in px; opacity from `o0` at the first point to `o1` at the last.
@@ -204,6 +222,11 @@ pub struct Live {
     geo: Option<(HumanArtic, HumanFrame, head::Head)>,
     pub cmds: Vec<Cmd>,
     pub pts: Vec<f32>,
+    /// each point's own opacity, for the commands with pad[0] & POINT_ALPHA (the 3D head); one a
+    /// point (pts holds pairs), filled up to each such command's last point
+    pub alphas: Vec<f32>,
+    /// the list's lines blend by their brightest, not by adding (the 3D head)
+    pub blend_max: bool,
     built: Option<u32>,
     pub(crate) mode: Mode,
     /// the splittable outline being emitted (counts up through a build)
@@ -304,6 +327,8 @@ impl Live {
             geo: None,
             cmds: Vec::with_capacity(256),
             pts: Vec::with_capacity(16384),
+            alphas: Vec::new(),
+            blend_max: false,
             built: None,
             mode: Mode::Probe,
             site: 0,
@@ -327,6 +352,8 @@ impl Live {
             geo: None,
             cmds: Vec::with_capacity(1024),
             pts: Vec::with_capacity(32768),
+            alphas: Vec::with_capacity(16384),
+            blend_max: false,
             built: None,
             mode: Mode::Probe,
             site: 0,
@@ -429,6 +456,7 @@ impl Live {
         self.mode = Mode::Static;
         self.cmds.clear();
         self.pts.clear();
+        self.alphas.clear();
         if let Some(r) = self.rich.as_mut() {
             r.static_dirty = false;
         }
@@ -562,8 +590,15 @@ impl Live {
 
     /// the GPU drawing's (live_rich.rs) or the skin's
     pub(crate) fn draw(&mut self, a: &HumanArtic, level: f64) {
-        if self.rich.is_some() {
-            self.draw_rich(a);
+        if let Some(r) = self.rich.as_ref() {
+            // the 3D head turns as a whole: it has no static picture
+            if r.three_d {
+                if self.mode == Mode::Moving {
+                    self.draw_3d(a);
+                }
+            } else {
+                self.draw_rich(a);
+            }
         } else {
             self.draw_plain(a, level);
         }
@@ -713,4 +748,31 @@ impl Live {
         self.ring(h.handle("lips"), PINK, 7.0, 0.95);
         self.frame = f;
     }
+}
+
+/// GPU Face's view, from the audio thread with cm_live_publish: 3D on (1) or off, and the 3D head's
+/// turn in degrees from the side view.
+#[unsafe(no_mangle)]
+pub extern "C" fn cm_live_set_view(s: *const crate::LiveSnapHandle, three_d: i32, turn_degrees: f32) {
+    if s.is_null() {
+        return;
+    }
+    // SAFETY: the plugin keeps the snapshot alive while engines publish into it
+    let snap = unsafe { &*(s as *const Snapshot) };
+    snap.set_view(three_d != 0, turn_degrees);
+}
+
+/// Each point's own opacity (one float a point), for the commands whose pad[0] has POINT_ALPHA;
+/// null when the list has none.
+#[unsafe(no_mangle)]
+pub extern "C" fn cm_live_alphas(l: *const Live) -> *const f32 {
+    // SAFETY: a drawer from cm_live_new
+    unsafe { l.as_ref() }.filter(|lv| !lv.alphas.is_empty()).map_or(std::ptr::null(), |lv| lv.alphas.as_ptr())
+}
+
+/// 1 when the list's lines blend by their brightest instead of adding (the 3D head).
+#[unsafe(no_mangle)]
+pub extern "C" fn cm_live_blend_max(l: *const Live) -> i32 {
+    // SAFETY: a drawer from cm_live_new
+    unsafe { l.as_ref() }.is_some_and(|lv| lv.blend_max) as i32
 }

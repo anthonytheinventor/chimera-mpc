@@ -208,7 +208,7 @@ PAGES = [
     {"name": "WORDS", "fn": 4, "sub": 0, "left": "words", "main": ("SPEAK", "Speak"), "caption": "SAYS THE NEXT LINE"},
     {"name": "BODY", "fn": 5, "sub": 0, "right": "face", "sub_word": "MIDSAGITTAL", "credit": True, "body_chips": True,
      "groups": [("BODY", ["Body", "Female", "Child", "Gain"]), ("SETUP", ["MPE", "Restart", "Whisper", "Breathe"]),
-                ("SCREEN", ["GPU Face", None, None, None]), ("", [None, None, None, None])]},
+                ("SCREEN", ["GPU Face", "3D", "Turn", None]), ("", [None, None, None, None])]},
 ]
 WORDS_ROW = ["Type Into", "Type Slot", "Speech Rate", "Start Line"]
 BIPOLAR = {"Larynx", "Tongue Root"}
@@ -219,7 +219,9 @@ PAD_STEPS = 117
 MOMENTARY = {"Speak"}      # back to off when the finger lifts: each tap acts once
 BODIES = ["MALE", "FEMALE", "CHILD", "BLEND"]
 BODY_CAPTIONS = ["ADULT MALE", "ADULT FEMALE", "CHILD", "BLEND"]
-UNITS = {"ct": "CENTS", "cmH2O": "CMH2O", "dB": "DB", "x": "X"}
+UNITS = {"ct": "CENTS", "cmH2O": "CMH2O", "dB": "DB", "x": "X", "deg": "DEGREES"}
+# cells shown only while other switches are on: name -> the switches (each a 2-choice parameter at 1)
+CELL_WHEN = {"3D": ["GPU Face"], "Turn": ["GPU Face", "3D"]}
 UNIT_OVERRIDE = {"Lyrics": "SLOT", "Text Slot": "SLOT", "Type Slot": "SLOT", "Start Syl": "SYLLABLE", "Start Line": "LINE"}
 PAD_SOUNDS = ["B", "t", "Pf", "K", "^K", "!", "P!", "tss", "kch", "m"]   # the Step choices after "."
 PADS = [("KICK", "B"), ("HAT", "t"), ("SNARE", "Pf"), ("RIM", "K"), ("INWARD", "^K"),
@@ -939,10 +941,18 @@ def rect_str(x, y, w, h):
     return "%d %d %d %d" % (int(round(x)), int(round(y)), int(round(w)), int(round(h)))
 
 
+def when_handles(when):
+    """(choice, number of choices, handle), or a list of them: the enabling handles (all must hold)"""
+    if not when:
+        return None
+    return ["IndexedEnabling/%d/%d/%s" % w for w in (when if isinstance(when, list) else [when])]
+
+
 def image_entry(name, image, bounds, when=None):
-    """when = (choice, number of choices, handle): shown only while that parameter is at that choice"""
+    """when = (choice, number of choices, handle), or a list of them: shown only while that parameter
+    is at that choice (each of them)"""
     data = G.obj(("version", 2), ("imageType", "Regular"), ("colour", "0"), ("image", image))
-    inv = ["IndexedEnabling/%d/%d/%s" % when] if when else None
+    inv = when_handles(when)
     return G.entry(name, "Image", data, rect_str(*bounds), "No", "Show", "Always", invalidating=inv)
 
 
@@ -1050,18 +1060,20 @@ class Builder:
         return self.need("chimKnob %s %d %d %d %s" % (style, w, h, slot, overlay), make)
 
     def cell(self, ch, style, x, y, w, h, slot, name):
-        """one Q-Link cell: the name and unit baked, the dial / chip and numeral in a component"""
+        """one Q-Link cell: the name and unit baked, the dial / chip and numeral in a component (shown
+        only while the switches CELL_WHEN names for it are on)"""
         st = CELL_STYLE[style]
         p = self.ref(self.params[name])
         color = SLOTS[slot]
-        self.cap(ch, x + w / 2, y + st["name_y"], name.upper(), st["name_px"], color, "m", 0.1)
+        when = [(1, 2, self.ref(self.params[n]).handle) for n in CELL_WHEN.get(name, [])] or None
+        self.cap(ch, x + w / 2, y + st["name_y"], name.upper(), st["name_px"], color, "m", 0.1, when=when)
         unit = self.units.get(name, "")
         if unit and p.kind != "bool":
-            self.cap(ch, x + w / 2, y + st["unit_y"], unit, 12, color, "m", 0.12, 0.8)
+            self.cap(ch, x + w / 2, y + st["unit_y"], unit, 12, color, "m", 0.12, 0.8, when=when)
         dn = self.control_def(style, int(w), int(h), slot, p)
         handle = ("ResetOnGestureEnd/" + p.handle) if name in MOMENTARY else p.handle
         ch.append(G.entry(p.name, dn, G.obj(("version", 1), ("handleName", "Data")), rect_str(x, y, w, h),
-                          "Yes", "Hide", "Always", remap=[("Data", handle)]))
+                          "Yes", "Hide", "Always", remap=[("Data", handle)], invalidating=when_handles(when)))
 
 
 # --------------------------------------------------------------------------------------------
