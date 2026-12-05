@@ -16,9 +16,10 @@
 //     1. Layer mode (planeSetup): the head on a spare hardware overlay plane over the canvas, through
 //        MPC's own display handle, as sunskiefer's VADER and reMixXXL do on the Force (same chip);
 //        written from scratch. MPC's repaints, the accelerator's copies and its flips never touch
-//        it, and MPC's buffers are only read (the markers). Shown while every canvas row has its
-//        left marker on screen, cut at the Q-Link panel's edge, hidden on other pages and under
-//        popups. "gpu_face_layer.off" in the plugin folder keeps it off.
+//        it, and MPC's buffers are only read (the markers). Shown while most canvas rows have
+//        their left marker on screen, cut at the Q-Link panel's edge, see-through where MPC draws
+//        over the rest (a notice such as "Overdubbing to arrangement"), hidden on other pages and
+//        under popups. "gpu_face_layer.off" in the plugin folder keeps it off.
 //     2. Source mode (findSource): on a portrait panel MPC paints its UI into one buffer of its own
 //        and has the 2D accelerator rotate it into the screen at every flip; the head goes into that
 //        buffer (as mpc-vst-tuner's SOURCE mode does, MIT; written from scratch), guarded so MPC's
@@ -903,7 +904,12 @@ private:
     uint32_t planeId_ = 0, planeFb_ = 0, planeHandle_ = 0;
     size_t planeLen_ = 0;
     Surf planeS_;                   // the layer's buffer, addressed in canvas coordinates
-    std::vector<uint32_t> planeSh_; // what the layer's buffer has (the picture's XRGB values)
+    std::vector<uint32_t> planeSh_; // what the layer's buffer has (the ARGB values written)
+    // Rows whose left marker MPC has covered or dimmed (a notice such as "Overdubbing to arrangement"
+    // over the lower part of the page): the layer stays up, and is see-through there wherever MPC's
+    // own picture has something (its text), read from MPC's picture after each flip
+    std::vector<uint8_t> planeMask_, planeMaskRow_;
+    Rect planeMaskDirty_;
     Rect planePending_;
     uint64_t planeSerial_ = 0;
     int planeShows_ = 0, planeHides_ = 0, planeTrims_ = 0, planeFails_ = 0;
@@ -1076,6 +1082,7 @@ private:
             planeS_.turn = front.turn; planeS_.lw = cw_; planeS_.lh = ch_;
             planeLw_ = front.lw;
             planeSh_.assign((size_t)cw_ * ch_, 0);
+            planeMask_.assign((size_t)cw_ * ch_, 0); planeMaskRow_.assign((size_t)ch_, 0); planeMaskDirty_ = Rect();
             planePending_ = Rect(); planeFull_ = true; planeW_ = 0; planeSerial_ = 0;
             logf("layer: plane %u on crtc %u through MPC's handle %d, buffer %ux%u pitch %u (fb %u)", best, crtc_, fd, bw, bh, cd.pitch, fb);
             return true;
@@ -1105,6 +1112,30 @@ private:
         planeW_ = w;
     }
 
+    // Rows without their left marker (MPC's notice over them): see-through wherever MPC's picture has
+    // something there. Read from MPC's own picture (landscape, in memory order) if found, else from
+    // the shown screen buffer. Rows that have their marker again are cleared.
+    void planeUpdateMask(const FbMap& front)
+    {
+        const Surf& s = haveSrc_ && srcAlive() ? src_.s : front.s;
+        for (int y = 0; y < ch_; ++y)
+        {
+            const bool covered = !front.vis[(size_t)y];
+            if (!covered && !planeMaskRow_[(size_t)y]) continue;
+            uint8_t* mk = &planeMask_[(size_t)y * cw_];
+            bool any = false, changed = false;
+            for (int x = 0; x < cw_; ++x)
+            {
+                const uint8_t m = covered && !near(*s.at(cx_ + x, cy_ + y) & 0xFFFFFF, 0) ? 1 : 0;
+                changed |= m != mk[x];
+                mk[x] = m;
+                any |= m != 0;
+            }
+            planeMaskRow_[(size_t)y] = any;
+            if (changed) planeMaskDirty_ = planeMaskDirty_.unite(Rect{0, y, cw_, y + 1});
+        }
+    }
+
     // the head into the layer's buffer as premultiplied ARGB (alpha = the brightest channel: the same
     // look over the canvas's black as the picture itself, and see-through where it is dark), only the
     // pixels that changed, right after the display's vertical blank so the copy is done before the scan
@@ -1120,22 +1151,24 @@ private:
             if (ioctl(fd_, LF_IOCTL_WAIT_VBLANK, &v) != 0) { planeNoVblank_ = true; logf("layer: WAIT_VBLANK: %s (copying without it)", std::strerror(errno)); }
         }
         const std::vector<uint32_t>& pic = this->pic();
-        const Rect r = planeFull_ ? Rect{0, 0, cw_, ch_} : planePending_.clip(cw_, ch_);
+        const Rect r = planeFull_ ? Rect{0, 0, cw_, ch_} : planePending_.unite(planeMaskDirty_).clip(cw_, ch_);
         for (int y = r.y0; y < r.y1; ++y)
         {
             const uint32_t* src = &pic[(size_t)y * cw_];
             uint32_t* sh = &planeSh_[(size_t)y * cw_];
+            const uint8_t* mk = planeMaskRow_[(size_t)y] ? &planeMask_[(size_t)y * cw_] : nullptr;
             for (int x = r.x0; x < r.x1; ++x)
             {
                 const uint32_t v = src[x] & 0xFFFFFF;
-                if (v == sh[x] && !planeFull_) continue;
                 const uint32_t a = std::max(std::max(v >> 16, (v >> 8) & 255u), v & 255u);
-                *planeS_.at(x, y) = a << 24 | v;
-                sh[x] = v;
+                const uint32_t want = (mk && mk[x]) ? 0u : (a << 24 | v);
+                if (want == sh[x] && !planeFull_) continue;
+                *planeS_.at(x, y) = want;
+                sh[x] = want;
                 ++pixels_;
             }
         }
-        planeFull_ = false; planePending_ = Rect(); planeSerial_ = serial_; ++blits_;
+        planeFull_ = false; planePending_ = Rect(); planeMaskDirty_ = Rect(); planeSerial_ = serial_; ++blits_;
         const double dt = cpu() - t0;
         blitCpu_ += dt; scrCopyCpu_ += dt;
     }
@@ -1718,10 +1751,16 @@ private:
                 // Layer mode. Shown while every canvas row has its left marker on the screen (the
                 // page is up and nothing covers its left edge), cut at the Q-Link panel's edge while
                 // that covers the right edge of most rows, hidden otherwise.
-                if (flipped || t - m->visAt >= 0.1 || m->vis.size() != (size_t)ch_) visible(*m, t);
+                if (!srcTried_) { srcTried_ = true; findSource(m->s); }   // read only, for planeUpdateMask
+                const bool look = flipped || t - m->visAt >= 0.1 || m->vis.size() != (size_t)ch_;
+                if (look) visible(*m, t);
                 int rows = 0, clipped = 0;
                 for (int y = 0; y < ch_; ++y) { rows += m->vis[(size_t)y]; clipped += m->rclip[(size_t)y]; }
-                const bool show = rows == ch_;
+                // up while most rows show their marker (a notice over the lower rows leaves it up,
+                // see-through under the notice); another page or a popup over the canvas hides it
+                const bool show = rows >= ch_ / 2;
+                if (show && look) planeUpdateMask(*m);
+                if (show && !planeMaskDirty_.empty() && planeSerial_ == serial_) planeBlit();
                 const int want = !show ? 0 : clipped > ch_ / 2 ? std::max(0, std::min(cw_, kQlinkX - cx_)) : cw_;
                 if (show)
                 {
