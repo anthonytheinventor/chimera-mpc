@@ -527,3 +527,6 @@ fn run(hub: &Hub, fs: f64, content: Option<&str>, texts: &Texts) {
         std::thread::sleep(Duration::from_millis(30));
     }
 }
+
+#[cfg(test)]
+mod worker_bench;

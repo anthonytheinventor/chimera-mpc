@@ -137,13 +137,15 @@ impl Rig {
 
 fn main() {
     let project = format!("{}/..", env!("CARGO_MANIFEST_DIR"));
-    let dir = CString::new(format!("{project}/Content")).unwrap();
+    // RICH_CONTENT and RICH_OUT move the Content folder and the output (to run it on an MPC)
+    let content = std::env::var("RICH_CONTENT").unwrap_or_else(|_| format!("{project}/Content"));
+    let dir = CString::new(content).unwrap();
     let h = cm_new(FS, dir.as_ptr(), std::ptr::null());
     assert!(!h.is_null());
     let snap = cm_live_snap_new();
     let live = cm_live_new_rich(snap, W, H);
     assert!(!live.is_null());
-    let out_dir = format!("{project}/build/live_face");
+    let out_dir = std::env::var("RICH_OUT").unwrap_or_else(|_| format!("{project}/build/live_face"));
     std::fs::create_dir_all(&out_dir).unwrap();
     let mut params = vec![0.0f32; p::COUNT];
     cm_param_defaults(params.as_mut_ptr(), p::COUNT as i32);
