@@ -150,7 +150,7 @@ A note goes first to the **mode**, which decides what the body does: Sing plans 
 
 Two things follow from this:
 
-- **A mouth needs time.** A "p" needs the lips closed before they can burst open. So in Sing and Beatbox, while the MPC's sequence runs, the sound lands a fixed 180 ms after the note and stays on the beat. The chapter **Playing it** explains how.
+- **A mouth needs time.** A "p" needs the lips closed before they can burst open. Beatbox's own beat gets ready ahead of time and lands on the beat; a pad or a sung note starts when you play it. The chapter **Playing it** explains how.
 - **The controls are the body.** Breath is a pressure, Jaw is a distance, Soft Palate an area. Small moves make natural changes; extreme ones make strange, inhuman sounds, which is half the fun.
 
 ## Bodies
@@ -560,14 +560,15 @@ epigraph: A voice responds to how you play.
 
 A mouth needs time to get ready. A kick needs the lips sealed and the larynx rising before the lips burst open; a sung "s" starts before the vowel it leads into.
 
-So in Beatbox and Sing, while the MPC's sequence runs, sounds land a fixed **180 ms** after their notes. CHIMERA MPC reports that delay to the MPC as its latency, and the MPC plays the track that much early, so the sound lands on the beat with your other tracks. Pads you play live sound 180 ms after you strike them.
+CHIMERA MPC never holds back what it plays, whether the MPC's sequence runs or not.
 
 [[latency]]
 
-| Mode | While the sequence runs | With the sequence stopped |
-|---|---|---|
-| **Beatbox** | A sound needs 100 to 174 ms to get ready. Every hit, from the beat, the pads or the drum keys, lands exactly 180 ms after its point in time. | Hits come as soon as the mouth can make them. |
-| **Sing** | Each note's vowel lands exactly 180 ms after the note, so the vowels fall on the beat. The consonants before it start as early as they need. | Notes start at once. |
+| What plays | When it sounds |
+|---|---|
+| **Beatbox's beat**, following the MPC | On its steps. CHIMERA MPC knows the pattern ahead and starts each sound early by as much as it needs. Only the steps in the first 180 ms after you press play come up to 180 ms late. |
+| **Pads, drum keys and the hum** | As soon as the mouth can make them: **100 to 174 ms** after you strike, depending on the sound. |
+| **Sing** | At once: the consonants first, then the vowel. To put the vowels exactly on the beat, move a recorded part's notes a little earlier. |
 
 ::: chapter
 id: port
@@ -608,8 +609,8 @@ The pronunciation dictionary takes a moment to load after the plugin opens. The 
 ### The pads play the wrong squares in Beatbox.
 Your pads send different notes from the ones CHIMERA MPC expects. Tap **LEARN ALL 16** on the BEATBOX page and hit pads 1 to 16 in turn, or set the track's pads to Chromatic C1 (the chapter **Quick start**).
 
-### Live hits feel late.
-While the sequence runs, Beatbox and Sing land their sounds 180 ms after the note, and the MPC plays recorded notes early to match. Live, you hear the delay. Stop the sequence for instant hits, or record first and listen back.
+### Pad hits feel a little late.
+A mouth sound needs 100 to 174 ms to get ready before its hit, so a pad or drum key sounds that long after you strike it. Beatbox's own beat gets ready ahead of time and lands on the beat. For recorded pad parts, move the notes a little earlier.
 
 ### Sing starts in the middle of the line.
 Sing carries on from where it stopped. Turn on **Restart** to start from Start Syl each time the sequence starts, or turn **Start Syl** to jump back.
@@ -652,7 +653,7 @@ epigraph: The facts, and the people behind them.
 | **Presets** | {{programs}} voices |
 | **Beats** | {{beats}}, 16 steps, 10 sounds |
 | **Words** | 8 lyrics slots and 8 speech slots, up to 4096 characters each |
-| **Latency** | 180 ms in Beatbox and Sing while the sequence runs; CHIMERA MPC reports it to the MPC |
+| **Latency** | None reported; Beatbox's own beat sets up ahead, pads sound 100 to 174 ms after the note |
 | **Source** | `{{url}}` |
 
 ## License and credits

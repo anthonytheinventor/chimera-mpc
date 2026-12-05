@@ -179,7 +179,6 @@ constexpr int kMaxFaceReports = 3; // the face's layers report at most this many
 constexpr int kLookMs = 50;        // the helper thread looks this often
 constexpr int kKnobLooks = 6;      // and stays quiet this many looks after a setting moves
 constexpr int kWarmLooks = 20;     // and says nothing to the host until audio has run this many looks (1 s) since a resume
-constexpr int kLatencySteady = 10; // a new latency is told once it has held this many looks (0.5 s)
 constexpr float kLabelStep = 2e-4f; // labelNudge's move: far below a syllable's or line's share of a slot
 constexpr int kHitLooks = 3;       // a hit's pad stays lit this many looks (about 150 ms)
 // the typing cursor's steps: kCursorEnd at the end, each step down one character further back
@@ -457,12 +456,6 @@ public:
         if (running_.load()) notifyHostParameterChanged(index);
         hostCalls_.fetch_sub(1);
     }
-    void reportLatency(int samples)
-    {
-        hostCalls_.fetch_add(1);
-        if (running_.load()) setLatency(samples);
-        hostCalls_.fetch_sub(1);
-    }
     void endLoad()
     {
         loadsDone_.fetch_add(1, std::memory_order_release);   // before the count drops: a block
@@ -529,12 +522,11 @@ public:
     void prepare(double sampleRate, int maxBlockSize) override
     {
         (void)maxBlockSize;
-        // The latency for the mode as it stands, written where the host reads it as it starts the
-        // plugin (this is the host's own call), so the helper thread has nothing to tell it unless
-        // the mode changes later
-        const int latency = latencyFor(getInt(kMode), sampleRate);
-        if (effect_ != nullptr) effect_->initialDelay = latency;
-        latencyTold_.store(latency, std::memory_order_relaxed);
+        // No latency in any mode: the voice sounds a note as soon as the mouth can make it, and
+        // Beatbox's own beat is followed ahead of the transport (engine/src/lib.rs
+        // BEAT_LOOKAHEAD). The MPC does not compensate a plugin's latency, so reporting one
+        // (1.0.2 did, 180 ms in Sing and Beatbox) only made the voice late.
+        if (effect_ != nullptr) effect_->initialDelay = 0;
         if (engine_.load() != nullptr && sampleRate == engineRate_) return;
         const std::string content = mpc::contentFolder();
         ChimeraMpc* fresh = cm_new(sampleRate, content.empty() ? nullptr : content.c_str(), texts_);
@@ -836,7 +828,6 @@ private:
         for (int i = 0; i < kNumParams; ++i) seen[i] = get(i);
         // idle until the first block: nothing goes to the host while it is still opening the plugin
         int lastTyped = -1, knobLooks = 0, idleLooks = 4, warmLooks = 0;
-        int latCandidate = -1, latStable = 0;
         // the face's strips: the soft palate, then cm_face's layers
         constexpr int kStrips = 1 + kFaceLayers;
         int lastShown[kStrips], again[kStrips] = {};
@@ -941,21 +932,7 @@ private:
             // the typed text: its value moves so the host reads the new text (a report alone does
             // not refresh a text whose value stayed the same); reported even while knobs move, as
             // typing is taps
-            // Beatbox's and Sing's latency: while the sequence runs its hits land a fixed time after their point
-            // on the timeline, and the MPC is told so it can line the voice up with the other
-            // tracks; the other modes play at once (0). (Sing too: while the sequence runs its
-            // vowels land the same time after their notes, the consonants ahead of them.) prepare()
-            // gives the host the latency as the plugin starts; a later mode change is told once the
-            // new latency has held for half a second and no setting is moving.
             const int mode = getInt(kMode);
-            const int wantLatency = latencyFor(mode, sampleRate());
-            if (wantLatency != latCandidate) { latCandidate = wantLatency; latStable = 0; }
-            else if (latStable < kLatencySteady) ++latStable;
-            if (latStable >= kLatencySteady && knobLooks == 0 && wantLatency != latencyTold_.load(std::memory_order_relaxed))
-            {
-                latencyTold_.store(wantLatency, std::memory_order_relaxed);
-                reportLatency(wantLatency);
-            }
             const int typed = (int)(previewWrites_.load(std::memory_order_relaxed) % 1024u);
             if (typed != lastTyped)
             {
@@ -1203,10 +1180,6 @@ private:
     std::atomic<bool> allOff_{false};
     std::atomic<bool> settle_{false};
     std::atomic<bool> hitDark_{false};
-    // Beatbox's and Sing's latency: while the sequence runs their sounds land a fixed time after
-    // their point on the timeline; the other modes play at once (0)
-    static int latencyFor(int mode, double rate) { return (mode == 3 || mode == 0) ? (int)std::lround(cm_beat_latency() * rate) : 0; }
-    std::atomic<int> latencyTold_{0};   // what the host was last given (prepare, then the helper thread)
     std::atomic<bool> running_{false};
     std::atomic<int> hostCalls_{0};     // the helper thread's host calls in progress (see setRunning)  // between the host's resume and its suspend or close
     int lastTyping_ = -1;   // the audio thread's: Type Into and Type Slot as last seen

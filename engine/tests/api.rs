@@ -277,7 +277,7 @@ fn restart_starts_the_lyrics_over_when_the_transport_starts() {
     f.set(p::MODE, 0.0);
     f.wait_for_lyrics();
     let fresh_mark = f.out.len();
-    // timed alike: with the transport running, Sing's lookahead delays both notes the same
+    // timed alike: both notes start at once, the transport running
     cm_transport(f.h, 1, 1, 120.0, 1, 0.0, 128);
     sing(&mut f, 1);
     let fresh = f.out[fresh_mark..].to_vec();
@@ -954,16 +954,15 @@ fn pad_hit_ms(playing: bool, square_sound: f32) -> f64 {
 }
 
 #[test]
-fn beatbox_hits_land_a_fixed_time_after_their_notes_while_the_sequence_runs() {
-    // square 1 as a kick (1) or a hat (2): different set-up times
+fn beatbox_pads_hit_as_soon_as_the_mouth_can_with_the_sequence_running_or_not() {
+    // square 1 as a kick (1) or a hat (2): different set-up times. The MPC does not compensate a
+    // plugin's latency, so nothing is held back while the sequence runs (lib.rs BEAT_LOOKAHEAD)
     let (kick, hat) = (pad_hit_ms(true, 1.0), pad_hit_ms(true, 2.0));
-    eprintln!("sequence running: kick {kick:.1} ms, hat {hat:.1} ms");
-    assert!((kick - hat).abs() < 12.0, "hits uneven: kick {kick:.1} ms, hat {hat:.1} ms");
-    assert!(kick > 160.0 && kick < 230.0, "kick at {kick:.1} ms");
-    // stopped: as soon as the mouth can make it (earlier, by sound)
     let (kick0, hat0) = (pad_hit_ms(false, 1.0), pad_hit_ms(false, 2.0));
-    eprintln!("stopped: kick {kick0:.1} ms, hat {hat0:.1} ms");
-    assert!(hat0 < hat - 20.0, "a live hat is not earlier: {hat0:.1} vs {hat:.1} ms");
+    eprintln!("sequence running: kick {kick:.1} ms, hat {hat:.1} ms; stopped: kick {kick0:.1} ms, hat {hat0:.1} ms");
+    assert!((kick - kick0).abs() < 3.0, "the kick waits while the sequence runs: {kick:.1} vs {kick0:.1} ms");
+    assert!((hat - hat0).abs() < 3.0, "the hat waits while the sequence runs: {hat:.1} vs {hat0:.1} ms");
+    assert!(kick < 178.0 && hat < 178.0, "later than the mouth needs: kick {kick:.1}, hat {hat:.1} ms");
 }
 
 /// Sing "ah", then "stra" (lyrics typed into slot 1); returns when each vowel arrives after its
@@ -1022,15 +1021,13 @@ fn sung_vowels_ms(playing: bool) -> (f64, f64) {
 }
 
 #[test]
-fn while_the_sequence_runs_sung_vowels_land_a_fixed_time_after_their_notes() {
+fn sung_notes_start_at_once_with_the_sequence_running_or_not() {
     let (ah, stra) = sung_vowels_ms(true);
-    eprintln!("sequence running: ah {ah:.0} ms, stra {stra:.0} ms");
-    assert!((ah - stra).abs() < 40.0, "vowels uneven: ah {ah:.0}, stra {stra:.0} ms");
-    assert!(ah > 140.0 && ah < 260.0, "ah's vowel at {ah:.0} ms");
     let (ah0, stra0) = sung_vowels_ms(false);
-    eprintln!("stopped: ah {ah0:.0} ms, stra {stra0:.0} ms");
-    assert!(stra0 > ah0 + 40.0, "live, 'stra' should reach its vowel later: ah {ah0:.0}, stra {stra0:.0} ms");
-    assert!(ah0 < ah - 60.0, "live notes should be immediate: {ah0:.0} vs {ah:.0} ms");
+    eprintln!("sequence running: ah {ah:.0} ms, stra {stra:.0} ms; stopped: ah {ah0:.0} ms, stra {stra0:.0} ms");
+    assert!((ah - ah0).abs() < 10.0 && (stra - stra0).abs() < 10.0, "a note waits while the sequence runs: ah {ah:.0}/{ah0:.0}, stra {stra:.0}/{stra0:.0} ms");
+    assert!(stra0 > ah0 + 40.0, "'stra' should reach its vowel later (its consonants first): ah {ah0:.0}, stra {stra0:.0} ms");
+    assert!(ah0 < 120.0, "'ah' is not immediate: {ah0:.0} ms");
 }
 
 impl Rig {

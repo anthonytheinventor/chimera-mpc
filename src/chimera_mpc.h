@@ -103,9 +103,6 @@ void cm_step_lit(ChimeraMpc* engine, int* out2);
 // note, out[2] the Pad 1 Note setting Learn learned while the parameter says Learn (else -1: the
 // plugin writes it into the parameter). Once a block.
 void cm_pad_notes(ChimeraMpc* engine, int* out3);
-// Beatbox's latency while the sequence runs, in seconds (engine/src/lib.rs BEAT_LATENCY): the
-// plugin reports it in Beatbox mode.
-double cm_beat_latency(void);
 // The typing cursor: characters before the end of the slot being typed (0: at the end). The audio
 // thread, once a block.
 void cm_text_cursor(ChimeraMpc* engine, int from_end);

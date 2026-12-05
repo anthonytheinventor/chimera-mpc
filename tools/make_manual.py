@@ -942,33 +942,31 @@ def pads_fig(d):
 def latency_fig(d):
     W, H = 178.0, 64.0
     x0, x1 = 30.0, 172.0
-    span = 260.0
+    lo, hi = -200.0, 260.0
 
     def X(ms):
-        return x0 + ms / span * (x1 - x0)
+        return x0 + (ms - lo) / (hi - lo) * (x1 - x0)
     svg = ['<svg viewBox="0 0 %g %g" xmlns="http://www.w3.org/2000/svg">' % (W, H)]
-    for ms in range(0, 261, 20):
+    for ms in range(-200, 261, 20):
         svg.append(line([(X(ms), 8), (X(ms), 58)], P.frame, .18, .8))
-        if ms % 60 == 0 or ms == 180:
-            svg.append(text(X(ms), 6, "%d ms" % ms, 2.3, P.amber if ms == 180 else P.quiet, "middle", family="Roboto"))
-    svg.append(line([(X(180), 8), (X(180), 58)], P.amber, .35, .9))
-    svg.append(line([(X(0), 8), (X(0), 58)], P.ink, .35, .9))
-    svg.append(text(X(0) + 1, 61.5, "THE NOTE", 2.4, P.ink, track=.3))
-    svg.append(text(X(180) + 1, 61.5, "WHERE YOU HEAR IT", 2.4, P.amber, track=.3))
-    rows = [("BEATBOX", [(180 - 174, 180, P.pink, "the mouth gets ready (100 to 174 ms)")], "hit"),
-            ("SING", [(180 - 90, 180, P.green, "the consonants, started early"), (180, 255, P.blue, "the vowel")], "vowel"),
-            ("STOPPED", [(0, 70, P.quiet, "sequence stopped: at once, as soon as the mouth can")], None)]
-    for r, (name, segs, mark) in enumerate(rows):
+        if ms % 100 == 0:
+            svg.append(text(X(ms), 6, "%d ms" % ms, 2.3, P.quiet, "middle", family="Roboto"))
+    svg.append(line([(X(0), 8), (X(0), 58)], P.amber, .35, .9))
+    svg.append(text(X(0) + 1, 61.5, "THE STEP OR THE NOTE", 2.4, P.amber, track=.3))
+    rows = [("BEAT", [(-174, 0, P.pink, "gets ready ahead")], 0.0),
+            ("PADS", [(0, 174, P.pink, "the mouth gets ready (100 to 174 ms)")], 174.0),
+            ("SING", [(0, 90, P.green, "consonants"), (90, 200, P.blue, "the vowel")], None)]
+    for r, (name, segs, hit) in enumerate(rows):
         y = 14 + r * 15
         svg.append(text(2, y + 4, name, 2.9, P.ink, track=.35))
         for a, b, col, lab in segs:
             svg.append(rect(X(a), y, X(b) - X(a), 6, col, .3, fill=col).replace('fill="%s"' % col, 'fill="%s" fill-opacity=".16"' % col, 1))
             svg.append(text(X(a) + 1.2, y + 4.1, lab, 2.3, P.label, family="Roboto"))
-        if mark:
-            svg.append('<circle cx="%.2f" cy="%.2f" r="1.2" fill="%s"/>' % (X(180), y + 3, P.amber))
+        if hit is not None:
+            svg.append('<circle cx="%.2f" cy="%.2f" r="1.2" fill="%s"/>' % (X(hit), y + 3, P.amber))
     svg.append('</svg>')
-    return fig("".join(svg), "While the MPC's sequence runs, Beatbox hits and sung vowels land a fixed 180 ms after their notes. "
-                             "With the sequence stopped, they come as soon as the mouth can make them.")
+    return fig("".join(svg), "Beatbox's own beat gets ready ahead of its steps, so its hits land on them. "
+                             "A pad's hit comes once the mouth is ready; a sung note starts at once, consonants first.")
 
 
 def pagemap_fig(d):

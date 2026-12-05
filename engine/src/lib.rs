@@ -189,12 +189,14 @@ pub fn pad_square_in(note: u8, map: &[u8; STEPS]) -> Option<usize> {
 pub fn learned_pad_notes(note: u8) -> u8 {
     if note == CLASSIC_PADS[0] { PAD_NOTES_CLASSIC } else { note.min(PAD_BASE_MAX) }
 }
-/// Beatbox while the MPC's sequence runs: every hit lands exactly this long after its point on
-/// the timeline (the steps followed from the host, pads and drum keys alike), and the plugin
-/// reports it as its latency so the MPC can line the voice up with its other tracks. A mouth
-/// sound needs 100 to 174 ms of set-up before its hit, so starting each one as soon as possible
-/// lands it late by a different amount per sound. As CHIMERA's plugin (docs/plugin.md, Beatbox).
-pub const BEAT_LATENCY: f64 = 0.18;
+/// Beatbox's own beat while it follows the MPC's transport: each step is scheduled this long
+/// before its point on the timeline, so its sound has room for its set-up (a mouth sound needs 100
+/// to 174 ms before its hit) and the hit lands on the step. CHIMERA's desktop plugin instead lands
+/// every hit this long after its point and reports that as latency; the MPC does not compensate a
+/// plugin's latency, so on the MPC that only made the voice late (and with it, live playing).
+/// Notes the voice receives (pads, drum keys, Sing's notes) can't be seen coming: they sound as
+/// soon as the mouth can make them, with the transport running or not.
+pub const BEAT_LOOKAHEAD: f64 = 0.18;
 
 /// How hard a key is played, as the breath it sends: CHIMERA's Singer's curve (0.62 at the
 /// softest, 1 near velocity 96, up to 1.14 at 127), used in Play too.
@@ -894,17 +896,9 @@ impl ChimeraMpc {
         (1..=STEP_IDS.len()).contains(&k).then(|| BeatStep { id: Label::new(STEP_IDS[k - 1]), note, accent })
     }
 
-    /// Sing's lookahead: while the MPC's sequence runs, each vowel lands BEAT_LATENCY after its
-    /// note with the consonants ahead of it (the plugin reports the latency); live, none.
-    fn sing_delay(&self) -> f64 {
-        if self.transport.playing { BEAT_LATENCY } else { 0.0 }
-    }
-
-    /// When a hit asked for now lands: while the sequence runs, a fixed BEAT_LATENCY later (the
-    /// MPC compensates it); stopped, as soon as the mouth can make it (live playing).
+    /// When a hit asked for now lands: as soon as the mouth can make it (see BEAT_LOOKAHEAD).
     fn beat_time(&mut self, id: &str) -> f64 {
         let wait = self.engine.beat_lead(id);
-        let wait = if self.transport.playing { wait.max(BEAT_LATENCY) } else { wait };
         self.engine.clock() + wait
     }
 
@@ -1001,12 +995,19 @@ impl ChimeraMpc {
         let host = (self.mode == MODE_BEATBOX && self.params[p::FOLLOW] >= 0.5 && t.playing).then_some(()).and(t.beats.zip(t.bpm)).filter(|(_, bpm)| *bpm > 0.0);
         match host {
             Some((beats, bpm)) => {
+                // The beat is followed BEAT_LOOKAHEAD ahead of the host's position with each hit
+                // put that long later again, so it lands on its step with its set-up done ahead.
+                // Starting: the steps of the first BEAT_LOOKAHEAD can't be set up in time; they
+                // land that much late, then the rest on time. The pattern is one bar long, so at a
+                // whole-bar loop the steps followed past the loop's end are the loop start's own.
+                let ahead = BEAT_LOOKAHEAD * bpm / 60.0;
                 if !self.following {
                     self.engine.set_beat_playing(false);
                     self.following = true;
+                    self.engine.beat_follow(beats, beats + ahead, bpm, BEAT_LOOKAHEAD);
                 }
                 let end = beats + samples as f64 / self.fs * bpm / 60.0;
-                self.engine.beat_follow(beats, end, bpm, BEAT_LATENCY);
+                self.engine.beat_follow(beats + ahead, end + ahead, bpm, BEAT_LOOKAHEAD);
             }
             None if self.following => {
                 self.following = false;
@@ -1370,7 +1371,7 @@ impl ChimeraMpc {
         self.note_serial = self.note_serial.wrapping_add(1);
         match self.mode {
             MODE_SING => {
-                self.singer.delay = self.sing_delay();
+                self.singer.delay = 0.0;   // at once, sequenced or live (see BEAT_LOOKAHEAD)
                 self.singer.note_on(&mut self.engine, note, velocity as f64);
                 if let Some(i) = self.singer.sung() {
                     self.sing_now = Some(i);
@@ -1440,7 +1441,7 @@ impl ChimeraMpc {
     fn note_off(&mut self, note: u8) {
         match self.mode {
             MODE_SING => {
-                self.singer.delay = self.sing_delay();
+                self.singer.delay = 0.0;
                 self.singer.note_off(&mut self.engine, note)
             }
             // a line is a one-shot: it ends by itself, or when the next one cuts it
@@ -2266,12 +2267,6 @@ pub extern "C" fn cm_text_cursor(h: *mut ChimeraMpc, from_end: i32) {
     });
 }
 
-/// Beatbox's latency, s (BEAT_LATENCY): the plugin reports it while in Beatbox mode.
-#[unsafe(no_mangle)]
-pub extern "C" fn cm_beat_latency() -> f64 {
-    BEAT_LATENCY
-}
-
 /// The HQ switch (the plugin's HQ parameter): 1 for the voices at plain 2x. Once a block; the
 /// worker builds them, and they take over when ready (cm_hq_ready).
 #[unsafe(no_mangle)]
@@ -2451,4 +2446,59 @@ pub extern "C" fn cm_live_snap_posture(s: *const LiveSnapHandle, which: i32, lev
         // SAFETY: a live snapshot from cm_live_snap_new
         unsafe { &*(s as *const live::Snapshot) }.publish(&a, level);
     });
+}
+
+#[cfg(test)]
+mod beat_timing {
+    use super::*;
+    use std::ffi::CString;
+
+    /// Beatbox following the host's transport (120 bpm from beat 0): every step after the first
+    /// BEAT_LOOKAHEAD lands exactly on its point on the timeline; the steps before it, which can't
+    /// be set up in time, land BEAT_LOOKAHEAD late. Even steps only (the odd ones carry swing).
+    #[test]
+    fn the_followed_beat_lands_on_its_steps() {
+        let fs = 44100.0;
+        let dir = CString::new(format!("{}/../Content", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let h = cm_new(fs, dir.as_ptr(), std::ptr::null());
+        assert!(!h.is_null());
+        let mut params = vec![0.0f32; p::COUNT];
+        cm_param_defaults(params.as_mut_ptr(), p::COUNT as i32);
+        params[p::MODE] = 3.0;
+        params[p::FOLLOW] = 1.0;
+        let mut buf = [0.0f32; 128];
+        let block = |h: *mut ChimeraMpc, playing: i32, b: f64, buf: &mut [f32; 128]| {
+            cm_transport(h, playing, 1, 120.0, 1, b, 128);
+            cm_set_params(h, params.as_ptr(), p::COUNT as i32);
+            cm_render(h, buf.as_mut_ptr(), 128);
+        };
+        for _ in 0..(0.3 * fs / 128.0) as usize {
+            block(h, 0, 0.0, &mut buf);
+        }
+        // SAFETY: the live handle from cm_new, used on this thread only
+        let clock0 = unsafe { (*h).engine.clock() };
+        let mut seen = std::collections::BTreeMap::new();
+        let mut b = 0.0;
+        for _ in 0..(3.0 * fs / 128.0) as usize {
+            block(h, 1, b, &mut buf);
+            b += 128.0 / fs * 2.0;
+            for (n, t) in unsafe { (*h).engine.beat().recent_hits() } {
+                seen.insert(n, t);
+            }
+        }
+        let ahead_beats = BEAT_LOOKAHEAD * 2.0;
+        let mut checked = 0;
+        for (&n, &t) in &seen {
+            if n % 2 == 1 {
+                continue;
+            }
+            let at = n as f64 / 4.0;
+            let on_time = clock0 + at * 0.5;
+            let want = if at < ahead_beats - 1e-9 { on_time + BEAT_LOOKAHEAD } else { on_time };
+            assert!((t - want).abs() < 1e-6, "step {n} (beat {at}): hit at {t:.6}, wanted {want:.6} (on time {on_time:.6})");
+            checked += 1;
+        }
+        assert!(checked >= 10, "only {checked} even steps followed: {seen:?}");
+        cm_free(h);
+    }
 }

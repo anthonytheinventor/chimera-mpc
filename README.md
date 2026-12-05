@@ -288,14 +288,15 @@ the plugin's preset menu).
 
 ### On the beat
 
-A mouth needs time to get ready. In Beatbox and Sing, while the MPC's sequence runs, sounds land a
-fixed 180 ms after their notes, and the plugin reports that as its latency so the MPC can line it up
-with the other tracks.
+A mouth needs time to get ready: a kick needs the lips sealed before they burst open, and a sung
+"s" comes before its vowel. The MPC does not compensate a plugin's latency, so CHIMERA MPC never
+holds back what it plays and reports no latency.
 
-| Mode | While the sequence runs | With the sequence stopped |
-|---|---|---|
-| **Beatbox** | A mouth sound needs 100 to 174 ms to get ready before its hit. Every hit (the beat following the MPC, pads and drum keys) lands exactly 180 ms after its point in time. | Hits come as soon as the mouth can make them. |
-| **Sing** | A syllable's consonants come before its vowel. Each note's vowel lands exactly 180 ms after the note, with its consonants started early by as much as they need, so the vowels fall on the beat. | Notes start at once. |
+| What plays | When it sounds |
+|---|---|
+| **Beatbox's beat** (following the MPC) | On its steps. CHIMERA MPC knows the pattern ahead and starts each sound early by as much as it needs. Only the steps in the first 180 ms after you press play come up to 180 ms late. |
+| **Pads, drum keys and the hum** | As soon as the mouth can make them: 100 to 174 ms after the note, depending on the sound. |
+| **Sing** | At once: each note's consonants first, then its vowel. To put sung vowels exactly on the beat, move a recorded part's notes a little earlier. |
 
 ### Parameter notes
 
