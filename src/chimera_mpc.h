@@ -123,8 +123,9 @@ int cm_failed(const ChimeraMpc* engine);
 typedef struct LiveSnapHandle LiveSnapHandle;
 typedef struct ChimeraLive ChimeraLive;
 // One draw command (engine/src/live.rs Cmd): kind 0 line, 1 hot line (with a whitish core), 2 the
-// tongue's opaque inside, 3 a line kept inside it; count points from first in the point list (x, y
-// in px from the head box's top-left corner); opacity o0 at the first point to o1 at the last.
+// tongue's opaque inside, 3 a line kept inside it, 4 text (GPU drawing only; see live.rs TEXT);
+// count points from first in the point list (x, y in px from the head box's top-left corner);
+// opacity o0 at the first point to o1 at the last.
 typedef struct ChimeraLiveCmd
 {
     uint8_t kind, closed, r, g, b, pad[3];
@@ -145,6 +146,14 @@ int cm_live_build(ChimeraLive* live, int force);
 int cm_live_build_static(ChimeraLive* live);
 const ChimeraLiveCmd* cm_live_cmds(const ChimeraLive* live);
 const float* cm_live_points(const ChimeraLive* live);
+// GPU Face on the GPU (engine/src/live_rich.rs): the desktop anatomy view's look in a box_w x
+// box_h box; build at `now` (s, the drawing thread's clock); the skin's page under the head (0
+// unknown, 1 SING, 2 PLAY, 3 SPEAK, 4 BEATBOX, 5 NOTES, 6 BODY); 1 when the static picture must be
+// built again (the voice's body changed).
+ChimeraLive* cm_live_new_rich(const LiveSnapHandle* snap, double box_w, double box_h);
+int cm_live_build_at(ChimeraLive* live, int force, double now);
+void cm_live_set_page(ChimeraLive* live, int page);
+int cm_live_static_dirty(const ChimeraLive* live);
 // Tests only: a check posture into the snapshot (0 rest, 1 /ɑ/, 2 /i/, 3 /u/, 4 /p/), level the output mean square.
 void cm_live_snap_posture(const LiveSnapHandle* snap, int which, double level);
 

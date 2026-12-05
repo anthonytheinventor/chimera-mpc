@@ -112,9 +112,24 @@ SIDEBAR_X = 1025                         # the Q-Link window covers x >= ~1025
 DIAL = 64                                # dial film-strip frame (ring radius 21, ticks to 29)
 KNOB_FRAMES = 33
 HEAD_BOX = (SX + 2, TOP + 28, SW - 4, BOT - TOP - 30)   # where the head is drawn: 682 80 584 540
-FACE_SCALE = 27.0                        # px per cm
-VIEW_X0, VIEW_Y1 = -6.2, 18.6            # body cm at HEAD_BOX's top-left corner (before mirroring)
 FACE_LEFT = True                         # the head faces left, in toward the controls (the screen is on the right)
+
+
+def head_view(w, h):
+    """The whole head fitted in a w x h box, as GPU Face draws it (engine/src/live_rich.rs rich_view,
+    after CHIMERA's anatomy.ts): px per cm, and the body cm at the box's top-left corner (before
+    mirroring). The film strips use the same view, so switching GPU Face on or off keeps the head's
+    size and place."""
+    x0, x1, y0, y1 = -9.4, 10.25, -4.55, 23.5       # the head in body cm (live_rich.rs HEAD_*)
+    pad_x, pad_t, pad_b = 12.0, 10.0, 8.0
+    scale = max(1.0, min((w - 2 * pad_x) / (x1 - x0), (h - pad_t - pad_b) / (y1 - y0)))
+    spare = w - 2 * pad_x - (x1 - x0) * scale
+    ox = pad_x + min(spare / 2, max(spare - 220, 0)) - x0 * scale
+    oy = pad_t + max((h - pad_t - pad_b - (y1 - y0) * scale) / 2, 0) + y1 * scale
+    return scale, -ox / scale, oy / scale
+
+
+FACE_SCALE, VIEW_X0, VIEW_Y1 = head_view(HEAD_BOX[2], HEAD_BOX[3])   # 18.6 px per cm, -10.04, 24.04
 MAIN_BTN = (12, 4, 150, 40)              # the page's main button (amber)
 PAGE_CHIPS_X = 170                       # the page's own chips start here
 MODE_CHIPS = [("SING", 552, 104), ("PLAY", 664, 104), ("SPEAK", 776, 104), ("BEATBOX", 888, 128)]
@@ -1202,6 +1217,10 @@ def body_caption_strip(word):
 # of them, and each and black, differ by more than live_face.h near()'s 6 in some channel.
 LIVE_MARK_L = ("000010", "100000")
 LIVE_MARK_R = ("001000", "0b0b0b")
+# The page under the head, for GPU Face's readouts (engine/src/live_rich.rs PAGE_*: they fit around
+# what each page has in front of the face): the canvas's top-left pixel inside the markers, each
+# channel 0 or 16 (bit 0 red, 1 green, 2 blue; live_face.h readPage).
+LIVE_PAGE = {"SING": 1, "PLAY": 2, "SPEAK": 3, "BEATBOX": 4, "NOTES": 5, "BODY": 6}
 
 
 def live_canvas():
@@ -1212,6 +1231,26 @@ def live_canvas():
         px[0, y] = hexrgb(LIVE_MARK_L[y & 1]) + (255,)
         px[w - 1, y] = hexrgb(LIVE_MARK_R[y & 1]) + (255,)
     return put("live_canvas.png", img), (HEAD_BOX[0] - 1, HEAD_BOX[1], w, h)
+
+
+def live_page_mark(page_name):
+    """one pixel over the canvas's top-left (inside the markers): the page's number"""
+    code = LIVE_PAGE.get(page_name, 0)
+    img = Image.new("RGBA", (1, 1), (16 * (code & 1), 16 * (code >> 1 & 1), 16 * (code >> 2 & 1), 255))
+    return put("live_page_%d.png" % code, img), (HEAD_BOX[0] + 1, HEAD_BOX[1], 1, 1)
+
+
+def shown_without_gpu_face(entries, gpu_face):
+    """entries hidden while GPU Face is on (its own readouts take their place)"""
+    cond = "IndexedEnabling/0/2/%s" % gpu_face.handle
+    for e in entries:
+        bounds = dict(e)["bounds"]
+        keys = [k for k, _ in bounds]
+        if "additionalInvalidatingHandles" in keys:
+            dict(bounds)["additionalInvalidatingHandles"].append(cond)
+        else:
+            bounds[:] = [(k, 2 if k == "version" else v) for k, v in bounds]
+            bounds.append(("additionalInvalidatingHandles", [cond]))
 
 
 def face_screen(b, ch, page, face):
@@ -1229,6 +1268,9 @@ def face_screen(b, ch, page, face):
     if "GPU Face" in params:
         f, bounds = live_canvas()
         ch.append(image_entry("live canvas", f, bounds, when=(1, 2, b.ref(params["GPU Face"]).handle)))
+        f, bounds = live_page_mark(page["name"])
+        ch.append(image_entry("live page", f, bounds, when=(1, 2, b.ref(params["GPU Face"]).handle)))
+    readouts_from = len(ch)
     if page.get("readouts"):
         # the slot readouts under the chin (design.md B.3), as live values of the knobs that set them;
         # TONGUE (nearest vowel) needs a new display parameter and is left for step 2
@@ -1255,6 +1297,9 @@ def face_screen(b, ch, page, face):
                                prefix="ro")
             img = IMAGES[fs]
             ch.append(image_entry("shut", fs, (cx + sx, cy + 23 + sy, img.width, img.height), when=(0, nv, vp.handle)))
+    if "GPU Face" in params and page.get("readouts"):
+        # GPU Face draws CHIMERA's four slots there itself (TONGUE included)
+        shown_without_gpu_face(ch[readouts_from:], b.ref(params["GPU Face"]))
     if page.get("credit"):
         # in front of the neck, like the readouts
         cx, just = (SX + 16, "l") if FACE_LEFT else (SX + SW - 16, "r")

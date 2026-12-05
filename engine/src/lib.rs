@@ -22,6 +22,8 @@ mod close_mic;
 pub mod face;
 pub mod head;
 pub mod live;
+mod live_font;
+pub mod live_rich;
 pub mod texts;
 mod worker;
 
@@ -416,6 +418,13 @@ pub struct ChimeraMpc {
     /// said, for the screen's NOW
     sing_now: Option<usize>,
     speech_said: Option<usize>,
+    /// GPU Face (live_rich.rs): the line being said (slot, body, line, its start on the voice
+    /// clock), a count of notes sung and lines said (the words' keys), the telemetry kept for it
+    /// and when it was last published (voice clock)
+    speech_line: Option<(usize, usize, usize, f64)>,
+    mouth_key: u32,
+    live_tele: chimera::voice::human_voice::VoiceTelemetry,
+    live_tele_at: f64,
     /// the screen's "NOW\nNEXT" and a serial that moves when it changes
     now_next: [u8; NOW_NEXT_BYTES],
     now_next_len: usize,
@@ -534,6 +543,14 @@ impl ChimeraMpc {
             syl_texts: Vec::new(),
             sing_now: None,
             speech_said: None,
+            speech_line: None,
+            mouth_key: 0,
+            live_tele: {
+                let mut t = chimera::voice::human_voice::VoiceTelemetry::default();
+                t.reserve(live_rich::MAXN, &mut Vec::new());
+                t
+            },
+            live_tele_at: f64::NEG_INFINITY,
             now_next: [0; NOW_NEXT_BYTES],
             now_next_len: 0,
             now_next_serial: 0,
@@ -739,6 +756,7 @@ impl ChimeraMpc {
                 self.speech_said = None;
             }
             let first = self.speech.is_none();
+            self.speech_line = None;
             if let Some(old) = self.speech.replace(s) {
                 self.trash(Trash::Speech(old));
             }
@@ -867,7 +885,9 @@ impl ChimeraMpc {
         self.update_bend();
         if let Some(s) = self.speech.as_ref() {
             let g: &[Gesture] = &s.lines[slot][b][i];
-            self.engine.schedule(g, SPEECH_LEAD, true);
+            let t0 = self.engine.schedule(g, SPEECH_LEAD, true);
+            self.speech_line = Some((slot, b, i, t0));
+            self.mouth_key = self.mouth_key.wrapping_add(1);
         }
         self.speech_said = Some(i);
         self.speech_cursor = (i + 1) % n;
@@ -881,6 +901,7 @@ impl ChimeraMpc {
         self.update_bend();
         if let Some(g) = self.speech.as_ref().and_then(|s| s.pads.get(c)).map(|p| &p[v][b]) {
             self.engine.schedule(g, SPEECH_LEAD, true);
+            self.speech_line = None;
         }
     }
 
@@ -1216,6 +1237,42 @@ impl ChimeraMpc {
         self.preview_serial = self.preview_serial.wrapping_add(1);
     }
 
+    /// GPU Face (live_rich.rs): the mode, the body, and what is being sung or said now, into the
+    /// snapshot. The audio thread, once a block; never waits and allocates nothing.
+    fn publish_said(&self, snap: &live::Snapshot) {
+        let Ok(mut said) = snap.said.try_lock() else { return };
+        said.mode = self.mode;
+        said.body = self.engine.voice().airway.body;
+        said.has_word = false;
+        said.sound_len = 0;
+        match self.mode {
+            MODE_SING => {
+                let text = self.sing_now.zip(self.sung_slot).and_then(|(i, slot)| self.syl_texts.get(slot).and_then(|t| t.get(i)));
+                if let (Some(t), Some(_)) = (text, self.singer.sounding_note()) {
+                    said.word_len = live_rich::fit(t, &mut said.word);
+                    said.word_key = self.mouth_key;
+                    said.has_word = true;
+                }
+            }
+            MODE_SPEAK => {
+                if let Some((slot, b, i, t0)) = self.speech_line
+                    && let Some(sp) = self.speech.as_ref().and_then(|s| s.spans.get(slot)).and_then(|s| s[b].get(i))
+                {
+                    let t = self.engine.clock() - t0;
+                    if let Some((w, text)) = sp.word_at(t) {
+                        said.word_len = live_rich::fit(text, &mut said.word);
+                        said.word_key = self.mouth_key.wrapping_mul(64).wrapping_add(w as u32);
+                        said.has_word = true;
+                    }
+                    if let Some(snd) = sp.sound_at(t) {
+                        said.sound_len = live_rich::fit(snd, &mut said.sound);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// The screen's NOW and NEXT: in Sing the syllable last sung and the one the next note sings,
     /// in Speak the line last said and the one the next note says; nothing in the other modes.
     fn now_next_texts(&self) -> (&str, &str) {
@@ -1376,6 +1433,7 @@ impl ChimeraMpc {
                 if let Some(i) = self.singer.sung() {
                     self.sing_now = Some(i);
                 }
+                self.mouth_key = self.mouth_key.wrapping_add(1);
             }
             MODE_SPEAK => {
                 let semitones = (note as f64 - SPEECH_ROOT).clamp(-SPEECH_RANGE, SPEECH_RANGE);
@@ -2354,7 +2412,63 @@ pub extern "C" fn cm_live_publish(h: *mut ChimeraMpc, s: *const LiveSnapHandle) 
         // SAFETY: the plugin keeps the snapshot alive while engines publish into it
         let snap = unsafe { &*(s as *const live::Snapshot) };
         snap.publish(&e.engine.voice().artic.x, e.face.level);
+        // the airway's telemetry for the GPU drawing, about 60 times a second (it averages the
+        // pressure over the time since the last)
+        let clock = e.engine.clock();
+        if !(clock - e.live_tele_at < 1.0 / 60.0 && clock >= e.live_tele_at) {
+            e.live_tele_at = clock;
+            e.engine.telemetry(&mut e.live_tele);
+            let t = live_rich::Tele::from_voice(&e.live_tele, &e.engine.voice().airway, e.fs);
+            snap.publish_tele(&t);
+        }
+        e.publish_said(snap);
     });
+}
+
+/// A drawer for GPU Face on the GPU (live_rich.rs): the desktop anatomy view's look and extras in
+/// a `box_w` x `box_h` px box.
+#[unsafe(no_mangle)]
+pub extern "C" fn cm_live_new_rich(s: *const LiveSnapHandle, box_w: f64, box_h: f64) -> *mut live::Live {
+    if s.is_null() {
+        return std::ptr::null_mut();
+    }
+    catch_unwind(|| {
+        // SAFETY: a live snapshot from cm_live_snap_new; the drawer takes its own reference
+        let snap = unsafe {
+            Arc::increment_strong_count(s as *const live::Snapshot);
+            Arc::from_raw(s as *const live::Snapshot)
+        };
+        Box::into_raw(Box::new(live::Live::new_rich(snap, box_w, box_h)))
+    })
+    .unwrap_or(std::ptr::null_mut())
+}
+
+/// The GPU drawer's list at time `now` (s, the drawing thread's clock): as cm_live_build.
+#[unsafe(no_mangle)]
+pub extern "C" fn cm_live_build_at(l: *mut live::Live, force: i32, now: f64) -> i32 {
+    // SAFETY: a drawer from cm_live_new_rich, used by one thread
+    let Some(lv) = (unsafe { l.as_mut() }) else { return -1 };
+    match catch_unwind(AssertUnwindSafe(|| lv.build_rich(force != 0, Some(now)))) {
+        Ok(true) => lv.cmds.len() as i32,
+        Ok(false) => 0,
+        Err(_) => -1,
+    }
+}
+
+/// The skin's page under the head (live_rich.rs PAGE_*; 0 unknown), as the canvas marks it.
+#[unsafe(no_mangle)]
+pub extern "C" fn cm_live_set_page(l: *mut live::Live, page: i32) {
+    // SAFETY: a drawer from cm_live_new_rich, used by one thread
+    if let Some(r) = unsafe { l.as_mut() }.and_then(|lv| lv.rich.as_mut()) {
+        r.page = page;
+    }
+}
+
+/// 1 when the static picture must be built again (cm_live_build_static): the body changed.
+#[unsafe(no_mangle)]
+pub extern "C" fn cm_live_static_dirty(l: *const live::Live) -> i32 {
+    // SAFETY: a drawer from cm_live_new
+    unsafe { l.as_ref() }.and_then(|lv| lv.rich.as_ref()).is_some_and(|r| r.static_dirty) as i32
 }
 
 /// A drawer for the GPU Face thread: the head in the head box at `scale` px per cm, body cm

@@ -41,6 +41,9 @@ pub type SylTexts = Vec<Vec<String>>;
 pub struct Speech {
     /// slot -> body -> line -> gestures
     pub lines: Vec<[Vec<Vec<Gesture>>; 3]>,
+    /// slot -> body -> line: when each word and each sound of the line is said (s from its
+    /// start), for GPU Face's words at the mouth and SPEAK's Sound slot
+    pub spans: Vec<[Vec<LineSpans>; 3]>,
     /// slot -> line: each planned line's text (the screen's NOW / NEXT), in the order of `lines`
     pub texts: Vec<Vec<String>>,
     /// the consonant chart: consonant -> vowel around it -> body -> gestures
@@ -217,10 +220,54 @@ fn ipa_phrases(text: &str) -> Vec<Phrase> {
     text.split(['|', '.', '?', '!']).map(str::trim).filter(|p| !p.is_empty()).map(|p| Phrase { segments: tokenize_ipa(p), intonation: Intonation::Statement, pause: 0.3, words: Vec::new() }).collect()
 }
 
+/// When a line's words and sounds are said (s from the line's start).
+#[derive(Clone, Default)]
+pub struct LineSpans {
+    pub words: Vec<(f64, f64, String)>,
+    pub sounds: Vec<(f64, f64, String)>,
+}
+
+impl LineSpans {
+    /// the word said at `t` (with 50 ms of grace after it, as CHIMERA's spokenWordNow) and its index
+    pub fn word_at(&self, t: f64) -> Option<(usize, &str)> {
+        self.words.iter().position(|w| t >= w.0 && t < w.1 + 0.05).map(|i| (i, self.words[i].2.as_str()))
+    }
+    pub fn sound_at(&self, t: f64) -> Option<&str> {
+        self.sounds.iter().find(|s| t >= s.0 && t < s.1).map(|s| s.2.as_str())
+    }
+}
+
 /// A line's gestures for a body, as CHIMERA's plugin plans Speak lines.
 fn plan_line(phrases: &[Phrase], body: BodyMix, rate: f64) -> Vec<Gesture> {
+    plan_line_spans(phrases, body, rate).0
+}
+
+/// A line's gestures and its words' and sounds' times (CHIMERA's words.ts wordSpans: a word runs
+/// from its first segment's start to its last's end; without written words it shows as its IPA).
+fn plan_line_spans(phrases: &[Phrase], body: BodyMix, rate: f64) -> (Vec<Gesture>, LineSpans) {
     let input: Vec<PhraseInput> = phrases.iter().map(|p| PhraseInput { segments: p.segments.clone(), intonation: Some(p.intonation), pause: Some(p.pause) }).collect();
-    plan_phrases(&input, &PlanOptions { body, t0: 0.0, rate: Some(rate), f0: Some(default_f0(body)), ..Default::default() }).gestures
+    let plan = plan_phrases(&input, &PlanOptions { body, t0: 0.0, rate: Some(rate), f0: Some(default_f0(body)), ..Default::default() });
+    let mut spans = LineSpans { words: Vec::new(), sounds: plan.segments.iter().map(|s| (s.t0, s.t1, s.ipa.clone())).collect() };
+    let mut j = 0;
+    for p in phrases {
+        let (mut wi, mut t0, mut ipa) = (0, None, String::new());
+        for (i, seg) in p.segments.iter().enumerate() {
+            let n = chimera::phonetics::planner::expand(&seg.ipa).map_or(1, |x| x.len());
+            let (first, last) = (plan.segments.get(j), plan.segments.get(j + n.max(1) - 1));
+            j += n;
+            let (Some(first), Some(last)) = (first, last) else { continue };
+            let start = *t0.get_or_insert(first.t0);
+            ipa.push_str(&seg.ipa);
+            if seg.word_end == Some(true) || i == p.segments.len() - 1 {
+                let text = p.words.get(wi).cloned().unwrap_or_else(|| ipa.clone());
+                spans.words.push((start, last.t1, text));
+                wi += 1;
+                t0 = None;
+                ipa.clear();
+            }
+        }
+    }
+    (plan.gestures, spans)
 }
 
 /// One consonant between two vowels, in flat intonation, as CHIMERA's chart says it.
@@ -297,7 +344,7 @@ fn plan_speech(slots: &[Vec<String>], g2p: &EnglishG2P, rate: f64, ipa: bool, qu
             Some([per_vowel(PAD_VOWELS[0]), per_vowel(PAD_VOWELS[1]), per_vowel(PAD_VOWELS[2]), per_vowel(PAD_VOWELS[3])])
         })
         .collect::<Option<Vec<_>>>()?;
-    let (lines, texts) = slots
+    let (lines, texts): (Vec<_>, Vec<Vec<String>>) = slots
         .iter()
         .map(|lines| {
             if quitting() {
@@ -306,13 +353,15 @@ fn plan_speech(slots: &[Vec<String>], g2p: &EnglishG2P, rate: f64, ipa: bool, qu
             // the lines with something to say, and their texts (kept in step for the screen)
             let (phrases, texts): (Vec<Vec<Phrase>>, Vec<String>) =
                 lines.iter().map(|l| (if ipa { ipa_phrases(l) } else { g2p.to_phrases(l) }, l.clone())).filter(|(p, _)| !p.is_empty()).unzip();
-            let per_body = |b: usize| phrases.iter().map(|p| plan_line(p, BODIES[b], rate)).collect::<Vec<_>>();
-            Some(([per_body(0), per_body(1), per_body(2)], texts))
+            let per_body = |b: usize| phrases.iter().map(|p| plan_line_spans(p, BODIES[b], rate)).unzip::<_, _, Vec<_>, Vec<_>>();
+            let ((g0, s0), (g1, s1), (g2, s2)) = (per_body(0), per_body(1), per_body(2));
+            Some((([g0, g1, g2], [s0, s1, s2]), texts))
         })
         .collect::<Option<Vec<_>>>()?
         .into_iter()
         .unzip();
-    Some(Speech { lines, pads, texts })
+    let (lines, spans): (Vec<_>, Vec<_>) = lines.into_iter().unzip();
+    Some(Speech { lines, spans, pads, texts })
 }
 
 /// The planned texts into the bank, for the Start Syl and Start Line knobs' labels.

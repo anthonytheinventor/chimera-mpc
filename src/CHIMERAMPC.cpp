@@ -853,7 +853,15 @@ private:
             lastProcessed = n;
             // GPU Face draws while it is on and the host has the plugin started; the film strips
             // are reported again when it goes off (they stood still meanwhile)
-            const bool live = get(kLiveFace) >= 0.5f && running_.load(std::memory_order_acquire);
+            bool live = get(kLiveFace) >= 0.5f && running_.load(std::memory_order_acquire);
+            if (live && screen_.failed())
+            {
+                // GPU Face can't show the head on this MPC (live_face.h giveUp): its switch goes
+                // off, so the skin's film strips come back as if it had been switched off
+                setNormalised(kLiveFace, 0.0f);
+                report(kLiveFace);
+                live = false;
+            }
             if (live && !screen_.on()) screen_.start(liveSnap_);
             if (!live && screen_.on())
             {

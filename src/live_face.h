@@ -12,20 +12,17 @@
 //   * The picture is drawn on the GPU when Mesa drives one (live_gpu.h), else by Raster.
 //   * Screen (Linux only) puts the picture on the display. It opens the DRM card without becoming
 //     master, follows the CRTC's framebuffer through page flips, and finds the skin's black canvas by
-//     its marker columns. Then, best first:
-//     1. Layer mode (planeSetup): the head on a spare hardware overlay plane over the canvas, through
-//        MPC's own display handle, as sunskiefer's VADER and reMixXXL do on the Force (same chip);
-//        written from scratch. MPC's repaints, the accelerator's copies and its flips never touch
-//        it, and MPC's buffers are only read (the markers). Shown while most canvas rows have
-//        their left marker on screen, cut at the Q-Link panel's edge, see-through where MPC draws
-//        over the rest (a notice such as "Overdubbing to arrangement"), hidden on other pages and
-//        under popups. "gpu_face_layer.off" in the plugin folder keeps it off.
-//     2. Source mode (findSource): on a portrait panel MPC paints its UI into one buffer of its own
-//        and has the 2D accelerator rotate it into the screen at every flip; the head goes into that
-//        buffer (as mpc-vst-tuner's SOURCE mode does, MIT; written from scratch), guarded so MPC's
-//        own drawing on the canvas is left alone.
-//     3. Screen buffers (Gen 2, or nothing else found): the head is written into the shown and the
-//        hidden screen buffers and put back after every repaint (witness pixels tell).
+//     its marker columns. Then it puts the head on a spare hardware overlay plane over the canvas
+//     (planeSetup), through MPC's own display handle, as sunskiefer's VADER and reMixXXL do on the
+//     Force (same chip); written from scratch. MPC's repaints, the accelerator's copies and its flips
+//     never touch it, and MPC's buffers are only read (the markers; on a portrait panel also MPC's
+//     own picture, found as mpc-vst-tuner's SOURCE mode finds it). Shown while most canvas rows
+//     have their left marker on screen, cut at the Q-Link panel's edge, see-through where MPC draws
+//     over the rest (a notice such as "Overdubbing to arrangement"), hidden on other pages and
+//     under popups.
+//   * When there is no layer to use, or the display won't show it (or "gpu_face_layer.off" is in
+//     the plugin folder), GPU Face gives up (giveUp): the plugin turns its switch off and the skin's
+//     film strips come back, just as if it had been switched off.
 //   * Only the instance that switched GPU Face on last draws.
 // Nothing here runs on the audio thread: process() only calls cm_live_publish (atomic stores).
 // Statistics go to "<plugin folder>/live_face.log" every 5 s while it draws.
@@ -77,7 +74,18 @@ constexpr int kBoxX = 682, kBoxY = 80, kBoxW = 584, kBoxH = 540;
 // (mpc-vst-tuner's layout notes). On a canvas row whose right marker it covers, GPU Face draws only
 // left of kQlinkX, so the panel stays exactly as MPC draws it.
 constexpr int kQlinkX = 1020;
-constexpr double kScale = 27.0, kViewX0 = -6.2, kViewY1 = 18.6;
+// The CPU drawing's view: the whole head fitted in the box, as the film strips and the GPU drawing
+// (make_skin.py head_view, engine/src/live_rich.rs rich_view)
+namespace view {
+constexpr double kX0 = -9.4, kX1 = 10.25, kY0 = -4.55, kY1 = 23.5, kPadX = 12.0, kPadT = 10.0, kPadB = 8.0;
+constexpr double fitW = (kBoxW - 2 * kPadX) / (kX1 - kX0), fitH = (kBoxH - kPadT - kPadB) / (kY1 - kY0);
+constexpr double scale = (fitW < fitH ? fitW : fitH) > 1.0 ? (fitW < fitH ? fitW : fitH) : 1.0;
+constexpr double spare = kBoxW - 2 * kPadX - (kX1 - kX0) * scale;
+constexpr double spareL = (spare / 2 < (spare - 220 > 0 ? spare - 220 : 0)) ? spare / 2 : (spare - 220 > 0 ? spare - 220 : 0);
+constexpr double ox = kPadX + spareL - kX0 * scale;
+constexpr double oy = kPadT + ((kBoxH - kPadT - kPadB - (kY1 - kY0) * scale) / 2 > 0 ? (kBoxH - kPadT - kPadB - (kY1 - kY0) * scale) / 2 : 0) + kY1 * scale;
+}
+constexpr double kScale = view::scale, kViewX0 = -view::ox / view::scale, kViewY1 = view::oy / view::scale;
 constexpr bool kMirror = true;
 // frames a second at most (the skin's face moves 20 times a second too); a held posture is not redrawn
 constexpr double kFps = 20.0;
@@ -85,7 +93,7 @@ constexpr double kFps = 20.0;
 constexpr uint32_t kMarkLA = 0x000010, kMarkLB = 0x100000, kMarkRA = 0x001000, kMarkRB = 0x0B0B0B;   // near black: they do not show
 
 // engine/src/live.rs Cmd (repr(C))
-enum { kLine = 0, kHot = 1, kFill = 2, kClipped = 3 };
+enum { kLine = 0, kHot = 1, kFill = 2, kClipped = 3, kText = 4 };
 
 struct Rect
 {
@@ -98,6 +106,7 @@ struct Rect
         return {std::min(x0, o.x0), std::min(y0, o.y0), std::max(x1, o.x1), std::max(y1, o.y1)};
     }
     Rect clip(int w, int h) const { return {std::max(x0, 0), std::max(y0, 0), std::min(x1, w), std::min(y1, h)}; }
+    long area() const { return empty() ? 0 : (long)(x1 - x0) * (y1 - y0); }
 };
 
 // ---- the picture ---------------------------------------------------------------------------------
@@ -143,7 +152,7 @@ public:
         for (int k = 0; k < n; ++k)
         {
             const ChimeraLiveCmd& d = c[k];
-            if (d.kind == kFill) continue;
+            if (d.kind == kFill || d.kind == kText) continue;   // text: GPU drawing only
             const float* p = pts + 2 * d.first;
             const float cr = d.r / 255.0f, cg = d.g / 255.0f, cb = d.b / 255.0f;
             sharpLine(p, (int)d.count, d.closed != 0, d.width, cr, cg, cb, d.o0, d.o1);
@@ -182,7 +191,7 @@ public:
         for (int k = 0; k < n; ++k)
         {
             const ChimeraLiveCmd& d = c[k];
-            if (d.kind == kFill) continue;
+            if (d.kind == kFill || d.kind == kText) continue;   // text: GPU drawing only
             const int maskMode = d.kind == kClipped ? 1 : (k < fillAt ? 2 : 0);
             const float* p = pts + 2 * d.first;
             const float cr = d.r / 255.0f, cg = d.g / 255.0f, cb = d.b / 255.0f;
@@ -819,17 +828,9 @@ struct Surf
 struct FbMap
 {
     uint32_t fbId = 0; Surf s;
-    std::vector<uint32_t> shadow;   // what this buffer has from us (canvas-sized), valid while `valid`
-    bool valid = false;
-    uint64_t serial = 0;
-    uint32_t wit[32] = {};
-    Rect pending;                   // what the picture changed since this buffer last had it
     std::vector<uint8_t> vis;       // canvas rows whose markers this buffer has (see visible())
-    std::vector<uint8_t> rclip;     // source mode: rows whose right marker is covered (the Q-Link panel)
-    bool reopened = false;          // a covered row came back: the head goes in there again
+    std::vector<uint8_t> rclip;     // rows whose right marker is covered (the Q-Link panel)
     double visAt = -1;              // when vis was last read
-    bool guard = false;             // MPC's own picture (see findSource): a pixel we have not written
-                                    // is written only while it still holds the canvas's black
     bool appMapped = false;         // the mapping is MPC's own (checked with mincore before each use)
 };
 
@@ -853,11 +854,19 @@ public:
         std::lock_guard<std::mutex> lock(mu_);
         owner().store(this);
         paused_.store(false);
+        failed_.store(false);
+        if (running_.load() && done_.load())
+        {
+            // the thread gave up before it could draw at all (see run): a fresh one tries again
+            if (th_.joinable()) th_.join();
+            running_.store(false);
+        }
         if (running_.load()) return;
         snap_ = snap;
         quit_.store(false);
+        done_.store(false);
         running_.store(true);
-        try { th_ = std::thread([this] { run(); }); }
+        try { th_ = std::thread([this] { run(); done_.store(true); }); }
         catch (...) { running_.store(false); }
     }
     // GPU Face off: stops drawing (the thread waits, 20 checks a second)
@@ -867,6 +876,7 @@ public:
         const void* me = this;
         owner().compare_exchange_strong(me, nullptr);
         paused_.store(true);
+        failed_.store(false);   // handled (the switch went off): switching on again tries once more
     }
     // the plugin closing: ends the thread
     void stop()
@@ -880,12 +890,14 @@ public:
         running_.store(false);
     }
     bool on() const { return running_.load() && !paused_.load(); }
+    // GPU Face can't show the head on this MPC (see giveUp): the plugin turns its switch off
+    bool failed() const { return failed_.load(); }
     ~Screen() { stop(); }
 
 private:
     std::mutex mu_;
     std::thread th_;
-    std::atomic<bool> running_{false}, quit_{false}, paused_{false};
+    std::atomic<bool> running_{false}, quit_{false}, paused_{false}, failed_{false}, done_{false};
     const LiveSnapHandle* snap_ = nullptr;
     Drm drm_;
     int fd_ = -1;
@@ -910,58 +922,34 @@ private:
     // own picture has something (its text), read from MPC's picture after each flip
     std::vector<uint8_t> planeMask_, planeMaskRow_;
     Rect planeMaskDirty_;
-    Rect planePending_;
+    // what the layer has still to get, in kPlaneTile x kPlaneTile tiles of the canvas
+    static constexpr int kPlaneTile = 8;
+    std::vector<uint8_t> planeTiles_;
+    int ptw_ = 0, pth_ = 0;
+    void planeMark(const Rect& r0)
+    {
+        const Rect r = r0.clip(cw_, ch_);
+        if (r.empty() || planeTiles_.empty()) return;
+        for (int ty = r.y0 / kPlaneTile; ty <= (r.y1 - 1) / kPlaneTile; ++ty)
+            std::memset(&planeTiles_[(size_t)ty * ptw_ + r.x0 / kPlaneTile], 1, (size_t)((r.x1 - 1) / kPlaneTile - r.x0 / kPlaneTile + 1));
+    }
     uint64_t planeSerial_ = 0;
     int planeShows_ = 0, planeHides_ = 0, planeTrims_ = 0, planeFails_ = 0;
-    Rect lastD_, prevD_;            // the last two frames' changed boxes
-    Rect moving_;                   // every box a frame has changed so far: where the head moves
+    int planeShowFails_ = 0;        // showings the display refused in a row (3: GPU Face gives up)
     bool found_ = false;
     int cx_ = 0, cy_ = 0, cw_ = 0, ch_ = 0, phase_ = 0;
-    int witX_[32] = {}, witY_[32] = {}, nwit_ = 0;
-    std::vector<uint8_t> witMask_;  // canvas pixels that are witnesses: the copy leaves them to the witness step
-    // Source mode: canvas pixels where MPC has drawn something of its own over the head (the Q-Link
-    // panel sliding in from the right, a popup). Left alone in MPC's picture and on the screen; when
-    // MPC takes it away (a witness under it turns black), MPC's picture is written in full again.
-    std::vector<uint8_t> mpcMask_; int mpcCount_ = 0;
-    bool panelLog_ = true;          // the Q-Link panel's place, logged once after each adopt
-    int diagLeft_ = 0;              // flip checks still to describe in the log (after each adopt)
     uint64_t serial_ = 0;
     Raster ras_;
     GpuRaster gpu_;
     bool useGpu_ = false;
-    // Watching for MPC's next screen and copying the head runs at SCHED_FIFO 1: the lowest real-time
-    // priority, above MPC's UI (normal class, on the same core) so the thread wakes within
-    // microseconds of a new screen, below MPC's audio (SCHED_RR 20) and the kernel's interrupt
-    // threads (50), so it never delays them. Its work there is short (a few witness reads a
-    // millisecond, a copy of under a millisecond after each new screen). The GPU drawing and the
-    // canvas search run in the normal class (nice 0).
-    int rtState_ = -1;   // -1 unknown, 0 normal, 1 real-time
-    bool rtFailed_ = false;
-    void realtime(bool on)
-    {
-        if (rtFailed_ && on) return;
-        if (rtState_ == (on ? 1 : 0)) return;
-        sched_param sp{};
-        sp.sched_priority = on ? 1 : 0;
-        const int err = pthread_setschedparam(pthread_self(), on ? SCHED_FIFO : SCHED_OTHER, &sp);
-        if (err != 0)
-        {
-            if (on) { rtFailed_ = true; logf("thread: real-time priority refused (error %d): watching at nice 0", err); }
-            return;
-        }
-        rtState_ = on ? 1 : 0;
-        if (!on) setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 0);
-    }
     const std::vector<uint32_t>& pic() const { return useGpu_ ? gpu_.pic : ras_.pic; }
     ChimeraLive* live_ = nullptr;
     // statistics
-    int frames_ = 0, blits_ = 0, repaints_ = 0, flips_ = 0, aborts_ = 0, pixels_ = 0, ready_ = 0, late_ = 0, ahead_ = 0;
-    int srcRepaints_ = 0, guarded_ = 0;
-    uint32_t srcFulls_ = 0, srcFullsAtFlip_ = 0;   // full writes into MPC's picture, and how many the last flip saw
+    int frames_ = 0, blits_ = 0, flips_ = 0, pixels_ = 0;
     double crtcMax_ = 0;
-    int partial_ = 0;
-    double srcCopyCpu_ = 0, scrCopyCpu_ = 0;
+    double scrCopyCpu_ = 0;
     double blitCpu_ = 0, drawCpu_ = 0, buildCpu_ = 0, segCpu_ = 0, submitCpu_ = 0, readCpu_ = 0;
+    long readPx_ = 0;   // px the GPU frames read back since the last stats
 
     static double now() { timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec + t.tv_nsec * 1e-9; }
     static double cpu() { timespec t; clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t); return (double)t.tv_sec + t.tv_nsec * 1e-9; }
@@ -972,7 +960,23 @@ private:
         if (haveSrc_ && !src_.appMapped && src_.s.base) munmap(src_.s.base, src_.s.len);
         src_ = FbMap(); haveSrc_ = false;
     }
-    void closeDisplay() { planeShutdown(); dropSource(); unmapAll(); if (fd_ >= 0) close(fd_); fd_ = -1; found_ = false; }
+    void closeDisplay()
+    {
+        planeShutdown(); dropSource(); unmapAll();
+        if (fd_ >= 0) close(fd_);
+        fd_ = -1; found_ = false;
+        planeTried_ = planeOn_ = srcTried_ = false;   // all found again with the display
+        planeShowFails_ = 0;
+    }
+    // GPU Face can't show the head here (no hardware layer, or the display won't show it): the
+    // display is let go and the plugin turns GPU Face off, so the film strips come back just as if
+    // the switch had been turned off. Switching it on again tries once more.
+    void giveUp(const char* why)
+    {
+        logf("GPU Face: %s: back to the film strips", why);
+        closeDisplay();
+        failed_.store(true);
+    }
 
     // ---- the hardware layer ---------------------------------------------------------------------------
     static std::string pluginDir()
@@ -1083,7 +1087,9 @@ private:
             planeLw_ = front.lw;
             planeSh_.assign((size_t)cw_ * ch_, 0);
             planeMask_.assign((size_t)cw_ * ch_, 0); planeMaskRow_.assign((size_t)ch_, 0); planeMaskDirty_ = Rect();
-            planePending_ = Rect(); planeFull_ = true; planeW_ = 0; planeSerial_ = 0;
+            ptw_ = (cw_ + kPlaneTile - 1) / kPlaneTile; pth_ = (ch_ + kPlaneTile - 1) / kPlaneTile;
+            planeTiles_.assign((size_t)ptw_ * pth_, 0);
+            planeFull_ = true; planeW_ = 0; planeSerial_ = 0;
             logf("layer: plane %u on crtc %u through MPC's handle %d, buffer %ux%u pitch %u (fb %u)", best, crtc_, fd, bw, bh, cd.pitch, fb);
             return true;
         }
@@ -1106,8 +1112,10 @@ private:
         if (r != 0)
         {
             if (++planeFails_ <= 5) logf("layer: SETPLANE %d: %s", w, std::strerror(errno));
+            if (w > 0) ++planeShowFails_;
             return;
         }
+        if (w > 0) planeShowFails_ = 0;
         if (w == 0) ++planeHides_; else if (planeW_ == 0) ++planeShows_; else ++planeTrims_;
         planeW_ = w;
     }
@@ -1151,24 +1159,38 @@ private:
             if (ioctl(fd_, LF_IOCTL_WAIT_VBLANK, &v) != 0) { planeNoVblank_ = true; logf("layer: WAIT_VBLANK: %s (copying without it)", std::strerror(errno)); }
         }
         const std::vector<uint32_t>& pic = this->pic();
-        const Rect r = planeFull_ ? Rect{0, 0, cw_, ch_} : planePending_.unite(planeMaskDirty_).clip(cw_, ch_);
-        for (int y = r.y0; y < r.y1; ++y)
+        if (planeFull_) planeMark(Rect{0, 0, cw_, ch_});
+        planeMark(planeMaskDirty_);
+        // each run of marked tiles in a row of tiles
+        for (int ty = 0; ty < pth_; ++ty)
         {
-            const uint32_t* src = &pic[(size_t)y * cw_];
-            uint32_t* sh = &planeSh_[(size_t)y * cw_];
-            const uint8_t* mk = planeMaskRow_[(size_t)y] ? &planeMask_[(size_t)y * cw_] : nullptr;
-            for (int x = r.x0; x < r.x1; ++x)
+            uint8_t* row = &planeTiles_[(size_t)ty * ptw_];
+            for (int tx = 0; tx < ptw_;)
             {
-                const uint32_t v = src[x] & 0xFFFFFF;
-                const uint32_t a = std::max(std::max(v >> 16, (v >> 8) & 255u), v & 255u);
-                const uint32_t want = (mk && mk[x]) ? 0u : (a << 24 | v);
-                if (want == sh[x] && !planeFull_) continue;
-                *planeS_.at(x, y) = want;
-                sh[x] = want;
-                ++pixels_;
+                if (!row[tx]) { ++tx; continue; }
+                int te = tx;
+                while (te < ptw_ && row[te]) row[te++] = 0;
+                const Rect r = Rect{tx * kPlaneTile, ty * kPlaneTile, te * kPlaneTile, (ty + 1) * kPlaneTile}.clip(cw_, ch_);
+                tx = te;
+                for (int y = r.y0; y < r.y1; ++y)
+                {
+                    const uint32_t* src = &pic[(size_t)y * cw_];
+                    uint32_t* sh = &planeSh_[(size_t)y * cw_];
+                    const uint8_t* mk = planeMaskRow_[(size_t)y] ? &planeMask_[(size_t)y * cw_] : nullptr;
+                    for (int x = r.x0; x < r.x1; ++x)
+                    {
+                        const uint32_t v = src[x] & 0xFFFFFF;
+                        const uint32_t a = std::max(std::max(v >> 16, (v >> 8) & 255u), v & 255u);
+                        const uint32_t want = (mk && mk[x]) ? 0u : (a << 24 | v);
+                        if (want == sh[x] && !planeFull_) continue;
+                        *planeS_.at(x, y) = want;
+                        sh[x] = want;
+                        ++pixels_;
+                    }
+                }
             }
         }
-        planeFull_ = false; planePending_ = Rect(); planeMaskDirty_ = Rect(); planeSerial_ = serial_; ++blits_;
+        planeFull_ = false; planeMaskDirty_ = Rect(); planeSerial_ = serial_; ++blits_;
         const double dt = cpu() - t0;
         blitCpu_ += dt; scrCopyCpu_ += dt;
     }
@@ -1216,7 +1238,7 @@ private:
         };
         auto take = [&](uint8_t* base, bool app, const char* how) {
             src_ = FbMap(); src_.s.base = base; src_.s.len = want; src_.s.pitch = (uint32_t)lw * 4; src_.s.turn = 0;
-            src_.s.lw = lw; src_.s.lh = lh; src_.guard = true; src_.appMapped = app; haveSrc_ = true; srcHow_ = how;
+            src_.s.lw = lw; src_.s.lh = lh; src_.appMapped = app; haveSrc_ = true; srcHow_ = how;
         };
         std::vector<int> bufs;
         std::string accel;
@@ -1411,273 +1433,82 @@ private:
         for (int i = 0; i < ch_; ++i)
         {
             const bool a = ((i & 1) == 0) == (phase_ != 0);
-            // Both edges' markers. In source mode the left one is enough: the Q-Link panel slides in
-            // over the right edge, and such a row is drawn only left of the panel (rclip, kQlinkX).
+            // Both edges' markers. The left one is enough: the Q-Link panel slides in over the right
+            // edge, and such a row is shown only left of the panel (rclip, kQlinkX).
             const bool left = near(*s.at(cx_ - 1, cy_ + i) & 0xFFFFFF, a ? kMarkLA : kMarkLB);
             const bool right = near(*s.at(cx_ + cw_, cy_ + i) & 0xFFFFFF, a ? kMarkRA : kMarkRB);
-            const bool v = left && (haveSrc_ || planeOn_ || right);
-            const uint8_t clip = (haveSrc_ || planeOn_) && left && !right;
-            if (m.rclip[(size_t)i] && !clip && v) m.reopened = true;
+            const bool v = left;
+            const uint8_t clip = left && !right;
             m.rclip[(size_t)i] = clip;
             m.vis[(size_t)i] = v;
             cnt += v;
         }
         return cnt;
     }
-    static bool anyVisible(const FbMap& m) { for (uint8_t v : m.vis) if (v) return true; return false; }
 
-    // where a row's drawing ends: left of the Q-Link panel on a row it covers
-    int rowEnd(const FbMap& m, int y, int x1) const
+    // The skin's page under the head (make_skin.py marks each page's canvas): its top-left pixel
+    // inside the markers, each channel 0 or 16 (bit 0 red, 1 green, 2 blue). Taken once two
+    // readings agree; told to the drawing (it places the readouts around the page's own).
+    int pageSeen_ = -1, pageRead_ = -1;
+    void readPage(const FbMap& m)
     {
-        return (m.rclip.size() == (size_t)ch_ && m.rclip[(size_t)y]) ? std::min(x1, kQlinkX - cx_) : x1;
-    }
-    bool underPanel(const FbMap& m, int i) const { return witX_[i] >= rowEnd(m, witY_[i], cw_); }
-
-    // Once per adopt, when the Q-Link panel first covers rows: which rows, and where MPC's drawing
-    // on the middle one begins (scanning from the right, the last pixel that is neither black nor ours
-    // before 24 that are), to check kQlinkX on the device
-    void logPanel()
-    {
-        int y0 = -1, y1 = -1;
-        for (int y = 0; y < ch_; ++y) if (src_.rclip[(size_t)y]) { if (y0 < 0) y0 = y; y1 = y; }
-        if (y0 < 0 || !srcAlive()) return;
-        panelLog_ = false;
-        const int y = (y0 + y1) / 2;
-        int edge = cw_, quiet = 0;
-        for (int x = cw_ - 1; x >= 0 && quiet < 24; --x)
+        if (!live_ || m.vis.empty() || !m.vis[0]) return;
+        const uint32_t px = *m.s.at(cx_ + 1, cy_) & 0xFFFFFF;
+        auto bit = [&](int sh) { const int c = (int)(px >> sh & 255); return c >= 8 && c <= 24 ? 1 : c <= 6 ? 0 : -1; };
+        const int r = bit(16), g = bit(8), b = bit(0);
+        const int page = r < 0 || g < 0 || b < 0 ? 0 : r | g << 1 | b << 2;
+        if (page == pageRead_ && page != pageSeen_)
         {
-            const uint32_t px = *src_.s.at(cx_ + x, cy_ + y) & 0xFFFFFF;
-            const bool ours = src_.shadow.size() == (size_t)cw_ * ch_ && px == (src_.shadow[(size_t)y * cw_ + x] & 0xFFFFFF);
-            if (!near(px, 0) && !ours) { edge = x; quiet = 0; } else ++quiet;
+            pageSeen_ = page;
+            if (useGpu_) cm_live_set_page(live_, page);
+            logf("page: %d", page);
         }
-        logf("q-link panel: over canvas rows %d-%d (screen y %d-%d); on row %d MPC's drawing begins near screen x %d; GPU Face stops at x %d there",
-             y0, y1, cy_ + y0, cy_ + y1, cy_ + y, cx_ + edge, kQlinkX);
+        pageRead_ = page;
     }
 
-    bool mpcAt(int x, int y) const { return haveSrc_ && mpcCount_ > 0 && mpcMask_.size() == (size_t)cw_ * ch_ && mpcMask_[(size_t)y * cw_ + x]; }
-
-    // witnesses: one bit off what we drew, so a repaint by MPC shows
-    void writeWitnesses(FbMap& m)
-    {
-        const std::vector<uint32_t>& pic = this->pic();
-        for (int i = 0; i < nwit_; ++i)
-        {
-            const uint32_t v = (pic[(size_t)witY_[i] * cw_ + witX_[i]] ^ 1) & 0xFFFFFF;
-            m.wit[i] = v;
-            if (mpcAt(witX_[i], witY_[i]) || underPanel(m, i)) continue;
-            if (m.vis[(size_t)witY_[i]]) { *m.s.at(cx_ + witX_[i], cy_ + witY_[i]) = v | 0xFF000000u; m.shadow[(size_t)witY_[i] * cw_ + witX_[i]] = v; }
-        }
-    }
-
-    // The witnesses: in each cell of an 8 x 8 grid over the canvas, the brightest pixel of the head
-    // outside every box the moving parts have changed so far (moving_, a little wider), so a witness
-    // holds the same value in every frame. Picked again whenever the moving parts reach a witness.
-    void pickWitnesses()
-    {
-        const Rect mv = moving_.empty() ? Rect() : Rect{moving_.x0 - 2, moving_.y0 - 2, moving_.x1 + 2, moving_.y1 + 2};
-        auto inMoving = [&](int x, int y) { return !mv.empty() && x >= mv.x0 && x < mv.x1 && y >= mv.y0 && y < mv.y1; };
-        nwit_ = 0;
-        for (int gy = 0; gy < 8 && nwit_ < 32; ++gy)
-            for (int gx = 0; gx < 8 && nwit_ < 32; ++gx)
-            {
-                const int x0 = gx * cw_ / 8, x1 = (gx + 1) * cw_ / 8, y0 = gy * ch_ / 8, y1 = (gy + 1) * ch_ / 8;
-                uint32_t best = 0; int bx = -1, by = -1;
-                for (int y = y0; y < y1; ++y)
-                    for (int x = x0; x < x1; ++x)
-                    {
-                        if (inMoving(x, y)) continue;
-                        const uint32_t g = (pic()[(size_t)y * cw_ + x] >> 8) & 255;
-                        if (g > best) { best = g; bx = x; by = y; }
-                    }
-                if (best > 60) { witX_[nwit_] = bx; witY_[nwit_] = by; ++nwit_; }
-            }
-        witMask_.assign((size_t)cw_ * ch_, 0);
-        for (int i = 0; i < nwit_; ++i) witMask_[(size_t)witY_[i] * cw_ + witX_[i]] = 1;
-    }
-
-    // After a flip in source mode: how many of the shown rows' witnesses differ from MPC's picture's,
-    // and (the first few times after each adopt) what the screen, MPC's picture and the witness hold
-    int witnessMisses(const FbMap& m, int& shown)
-    {
-        shown = 0;
-        int bad = 0, first = -1;
-        for (int i = 0; i < nwit_; ++i)
-        {
-            if (!m.vis[(size_t)witY_[i]] || mpcAt(witX_[i], witY_[i]) || underPanel(m, i)) continue;
-            ++shown;
-            if ((*m.s.at(cx_ + witX_[i], cy_ + witY_[i]) & 0xFFFFFF) != m.wit[i]) { ++bad; if (first < 0) first = i; }
-        }
-        if (bad && diagLeft_ > 0 && haveSrc_ && srcAlive())
-        {
-            --diagLeft_;
-            const int i = first, wx = witX_[i], wy = witY_[i];
-            const bool inBox = wx >= lastD_.x0 && wx < lastD_.x1 && wy >= lastD_.y0 && wy < lastD_.y1;
-            logf("check: a flip with %d of %d witnesses off; first at %d,%d (%s the last frame's box): screen %06x, MPC's picture %06x, witness %06x, picture %06x",
-                 bad, shown, wx, wy, inBox ? "in" : "outside", *m.s.at(cx_ + wx, cy_ + wy) & 0xFFFFFF,
-                 *src_.s.at(cx_ + wx, cy_ + wy) & 0xFFFFFF, m.wit[i], pic()[(size_t)wy * cw_ + wx] & 0xFFFFFF);
-        }
-        return bad;
-    }
-
-    // still has our picture: every witness on a shown row is what we wrote
-    bool intact(const FbMap& m)
-    {
-        if (!m.valid || m.vis.size() != (size_t)ch_) return false;
-        for (int i = 0; i < nwit_; ++i)
-        {
-            if (!m.vis[(size_t)witY_[i]] || underPanel(m, i)) continue;
-            const uint32_t px = *m.s.at(cx_ + witX_[i], cy_ + witY_[i]) & 0xFFFFFF;
-            // under MPC's own drawing: in MPC's picture, the canvas's black there means MPC took it away
-            if (mpcAt(witX_[i], witY_[i])) { if (m.guard && near(px, 0)) return false; continue; }
-            if (px != m.wit[i]) return false;
-        }
-        return true;
-    }
-
-    // Our pixels into the buffer: after a repaint (full) everything the picture has, otherwise what
-    // changed since this buffer last had it. Only rows whose markers are on screen, each checked just
-    // before it is written; only pixels the picture has or had (the rest is MPC's).
-    void blit(FbMap& m, bool full, bool force = false)
-    {
-        const double t0 = cpu();
-        const size_t n = (size_t)cw_ * ch_;
-        if (m.shadow.size() != n || !m.valid) full = true;
-        if (full && m.guard) ++srcFulls_;
-        // MPC's own picture keeps its shadow through a full write: what we wrote last is how our
-        // pixels are told from MPC's (see below)
-        if (m.shadow.size() != n || (full && !m.guard)) m.shadow.assign(n, 0);
-        const std::vector<uint32_t>& pic = this->pic();
-        const Rect r = full ? Rect{0, 0, cw_, ch_} : m.pending.clip(cw_, ch_);
-        if (m.vis.size() != (size_t)ch_ || witMask_.size() != n) { m.valid = false; return; }
-        if (mpcMask_.size() != n) { mpcMask_.assign(n, 0); mpcCount_ = 0; }
-        // every row still shows its marker (one read of the marker column), then the writes
-        for (int y = r.y0; y < r.y1; ++y)
-        {
-            if (!m.vis[(size_t)y]) continue;
-            const bool a = ((y & 1) == 0) == (phase_ != 0);
-            if (!near(*m.s.at(cx_ - 1, cy_ + y) & 0xFFFFFF, a ? kMarkLA : kMarkLB)) { m.valid = false; ++aborts_; return; }
-        }
-        // Canvas row by row. Measured on the One+ (tools/live_face/blit_bench.cpp, a full head of
-        // 112k pixels): 2.2 ms this way, 5.8 ms column by column (the screen's memory order on its
-        // turned panel), 3.1 ms in 16 x 16 tiles: the screen's memory behaves as cached, so reading
-        // the picture in order matters more than writing the screen in order.
-        for (int y = r.y0; y < r.y1; ++y)
-        {
-            if (!m.vis[(size_t)y]) continue;
-            const uint32_t* src = &pic[(size_t)y * cw_];
-            uint32_t* sh = &m.shadow[(size_t)y * cw_];
-            const uint8_t* wm = &witMask_[(size_t)y * cw_];
-            uint8_t* mk = &mpcMask_[(size_t)y * cw_];
-            const bool skipMpc = haveSrc_ && mpcCount_ > 0;
-            if (m.guard)
-            {
-                // MPC's own picture: a pixel is ours if it still holds what we wrote last, the
-                // canvas's if it is black; anything else MPC drew there (a readout, the credits, a
-                // popup) and is left alone. After MPC painted over the canvas (full) every pixel is
-                // looked at, since MPC may have painted only part of it.
-                const int xe = rowEnd(m, y, r.x1);
-                for (int x = r.x0; x < xe; ++x)
-                {
-                    if (wm[x] || (!full && src[x] == sh[x])) continue;
-                    uint32_t* px = m.s.at(cx_ + x, cy_ + y);
-                    // a pixel we drew last is ours (reading MPC's picture is slow, so only the
-                    // pixels we have not drawn are looked at, and all of them after MPC painted)
-                    if (!full && sh[x] != 0) { *px = src[x] | 0xFF000000u; sh[x] = src[x]; ++pixels_; continue; }
-                    const uint32_t cur = *px & 0xFFFFFF, want = src[x] & 0xFFFFFF;
-                    if (cur == want) { sh[x] = src[x]; if (mk[x]) { mk[x] = 0; --mpcCount_; } continue; }
-                    const bool black = near(cur, 0);
-                    if (cur != (sh[x] & 0xFFFFFF) && !black)
-                    {
-                        // MPC's own drawing: remembered (and read again next time: shadow 0)
-                        sh[x] = 0;
-                        if (!mk[x]) { mk[x] = 1; ++mpcCount_; }
-                        ++guarded_;
-                        continue;
-                    }
-                    if (mk[x]) { mk[x] = 0; --mpcCount_; }
-                    if (want == 0 && black) { sh[x] = 0; continue; }
-                    *px = src[x] | 0xFF000000u;
-                    sh[x] = src[x];
-                    ++pixels_;
-                }
-                continue;
-            }
-            const int xe = rowEnd(m, y, r.x1);
-            for (int x = r.x0; x < xe; ++x)
-            {
-                // force: the buffer may hold an older frame than the shadow says (a flip brought
-                // MPC's picture as the accelerator copied it): write what the picture has or had.
-                // Witnesses are left to the witness step below: written here first, they would
-                // hold the picture's own value for the length of the copy, and MPC's accelerator
-                // could copy them like that.
-                if (wm[x] || (force ? (src[x] | sh[x]) == 0 : src[x] == sh[x]) || (skipMpc && mk[x])) continue;
-                *m.s.at(cx_ + x, cy_ + y) = src[x] | 0xFF000000u;
-                sh[x] = src[x];
-                ++pixels_;
-            }
-        }
-        writeWitnesses(m);
-        m.valid = true; m.serial = serial_; m.pending = Rect(); ++blits_;
-        const double dt = cpu() - t0;
-        blitCpu_ += dt;
-        (m.guard ? srcCopyCpu_ : scrCopyCpu_) += dt;
-    }
-
-    // the static picture and its witnesses (pickWitnesses)
+    // the canvas found: the layer goes over it
     bool adopt()
     {
         if (cw_ != kBoxW || ch_ != kBoxH) { logf("canvas: %dx%d, expected %dx%d: not drawing", cw_, ch_, kBoxW, kBoxH); return false; }
-        for (int i = 0; i < nmaps_; ++i) { maps_[i].valid = false; maps_[i].shadow.clear(); maps_[i].vis.clear(); maps_[i].visAt = -1; }
+        for (int i = 0; i < nmaps_; ++i) { maps_[i].vis.clear(); maps_[i].visAt = -1; }
         dropSource(); srcTried_ = false;
-        mpcMask_.assign((size_t)cw_ * ch_, 0); mpcCount_ = 0;
-        panelLog_ = true;
-        pickWitnesses();
-        diagLeft_ = 6;
         found_ = true; ++serial_;
-        logf("canvas: at %d,%d size %dx%d (marker phase %d), %d witnesses", cx_, cy_, cw_, ch_, phase_, nwit_);
+        logf("canvas: at %d,%d size %dx%d (marker phase %d)", cx_, cy_, cw_, ch_, phase_);
         return true;
+    }
+
+    // the static picture (again, when the GPU drawing follows a new body)
+    void buildStatic()
+    {
+        const int n = cm_live_build_static(live_);
+        if (n > 0)
+        {
+            if (useGpu_) gpu_.buildStatic(cm_live_cmds(live_), n, cm_live_points(live_));
+            else ras_.buildStatic(cm_live_cmds(live_), n, cm_live_points(live_));
+        }
     }
 
     void drawFrame(bool force)
     {
         const double t0 = cpu();
-        const int n = cm_live_build(live_, force ? 1 : 0);
+        // a new body redraws the whole head: the layer must get all of it, not only where the
+        // moving parts are (the old head stayed round the new one's edges)
+        if (useGpu_ && cm_live_static_dirty(live_)) { buildStatic(); force = true; planeFull_ = true; logf("body: changed, static picture built again"); }
+        // the GPU drawing (live_rich.rs) runs on time (blinks, airflow); the CPU one on the posture
+        const int n = useGpu_ ? cm_live_build_at(live_, force ? 1 : 0, now()) : cm_live_build(live_, force ? 1 : 0);
         const double t1 = cpu();
         if (n > 0)
         {
-            Rect d;
             if (useGpu_)
             {
                 gpu_.frame(cm_live_cmds(live_), n, cm_live_points(live_));
-                segCpu_ += gpu_.tBuild * 1e-3; submitCpu_ += gpu_.tSubmit * 1e-3; readCpu_ += gpu_.tRead * 1e-3;
-                d = gpu_.dirty;
+                segCpu_ += gpu_.tBuild * 1e-3; submitCpu_ += gpu_.tSubmit * 1e-3; readCpu_ += gpu_.tRead * 1e-3; readPx_ += gpu_.readPx;
+                if (gpu_.TW == ptw_ && gpu_.TH == pth_ && (int)GpuRaster::kTile == kPlaneTile)
+                    for (size_t i = 0; i < planeTiles_.size(); ++i) planeTiles_[i] |= gpu_.dirtyTiles[i];
+                else planeMark(gpu_.dirty);
             }
-            else { ras_.frame(cm_live_cmds(live_), n, cm_live_points(live_)); d = ras_.dirty; }
-            for (int i = 0; i < nmaps_; ++i) maps_[i].pending = maps_[i].pending.unite(d);
-            if (haveSrc_) src_.pending = src_.pending.unite(d);
-            planePending_ = planePending_.unite(d);
-            prevD_ = lastD_; lastD_ = d;
+            else { ras_.frame(cm_live_cmds(live_), n, cm_live_points(live_)); planeMark(ras_.dirty); }
             ++serial_; ++frames_;
-            if (!force && !d.empty())
-            {
-                const Rect grown = moving_.unite(d);
-                if (grown.x0 != moving_.x0 || grown.y0 != moving_.y0 || grown.x1 != moving_.x1 || grown.y1 != moving_.y1)
-                {
-                    moving_ = grown;
-                    bool hit = false;
-                    for (int i = 0; i < nwit_ && !hit; ++i)
-                        hit = witX_[i] >= moving_.x0 - 2 && witX_[i] < moving_.x1 + 2 && witY_[i] >= moving_.y0 - 2 && witY_[i] < moving_.y1 + 2;
-                    if (hit && found_)
-                    {
-                        // the old witnesses stay one bit off until the copy reaches them; the new
-                        // ones go into every buffer that has the head
-                        pickWitnesses();
-                        for (int i = 0; i < nmaps_; ++i) if (maps_[i].valid && maps_[i].vis.size() == (size_t)ch_) writeWitnesses(maps_[i]);
-                        if (haveSrc_ && src_.valid && src_.vis.size() == (size_t)ch_ && srcAlive()) writeWitnesses(src_);
-                        logf("witnesses: moved off the moving parts (box %d,%d-%d,%d), %d now", moving_.x0, moving_.y0, moving_.x1, moving_.y1, nwit_);
-                    }
-                }
-            }
         }
         buildCpu_ += t1 - t0;
         drawCpu_ += cpu() - t1;
@@ -1686,42 +1517,36 @@ private:
     void run()
     {
         pthread_setname_np(pthread_self(), "live-face");
-        // nice 0 for the start (the GPU set-up and the static picture); see realtime() for the rest
-        realtime(false);
         logf("thread: up");
-        live_ = cm_live_new(snap_, kScale, kViewX0, kViewY1, (double)kBoxW, kMirror ? 1 : 0);
-        if (!live_) { logf("thread: no drawer"); return; }
         {
             // the GPU if Mesa drives one (a software renderer only with CHIMERA_LIVE_SOFTWARE_GL set, for tests)
             std::string why;
             useGpu_ = gpu_.init(kBoxW, kBoxH, std::getenv("CHIMERA_LIVE_SOFTWARE_GL") != nullptr, why);
-            if (useGpu_) logf("gpu: %s", gpu_.renderer.c_str());
+            if (useGpu_)
+            {
+                logf("gpu: %s", gpu_.renderer.c_str());
+                if (!gpu_.tiles) logf("gpu: no changed tiles (%s): each frame read back whole", gpu_.tilesWhy.c_str());
+            }
             else { gpu_.shutdown(); logf("gpu: not used (%s): drawing on the CPU", why.c_str()); ras_.init(kBoxW, kBoxH); }
         }
+        // on the GPU, the desktop anatomy view (live_rich.rs); on the CPU, the skin's look
+        live_ = useGpu_ ? cm_live_new_rich(snap_, (double)kBoxW, (double)kBoxH) : cm_live_new(snap_, kScale, kViewX0, kViewY1, (double)kBoxW, kMirror ? 1 : 0);
+        if (!live_) { logf("thread: no drawer: back to the film strips"); gpu_.shutdown(); failed_.store(true); return; }
         {
             const double t0 = cpu();
-            const int n = cm_live_build_static(live_);
-            if (n > 0)
-            {
-                if (useGpu_) gpu_.buildStatic(cm_live_cmds(live_), n, cm_live_points(live_));
-                else ras_.buildStatic(cm_live_cmds(live_), n, cm_live_points(live_));
-            }
+            buildStatic();
             drawFrame(true);
-            logf("thread: static picture %d lines, %.1f ms", n, (cpu() - t0) * 1e3);
+            logf("thread: static picture built, %.1f ms", (cpu() - t0) * 1e3);
         }
         double nextFrame = 0, lastScan = -1, lastFull = -1e9, statAt = now(), statCpu = cpu();
-        int unseen = 0;
+
         while (!quit_.load())
         {
-            // 1 ms while the canvas is on screen (MPC paints its next screen into the hidden buffer
-            // and flips to it some milliseconds later: the head has to be back in that buffer before
-            // the flip); 50 ms while it is not (another page, another instance drawing), so looking
-            // for it costs next to nothing
-            // with MPC's picture (source mode) nothing races MPC: normal priority, 4 ms
-            realtime(found_ && !haveSrc_ && !planeOn_ && owner().load() == this);
-            usleep(found_ ? (haveSrc_ || planeOn_ ? 4000 : 1000) : 50000);
+            // 4 ms while the canvas is on screen; 50 ms while it is not (another page, another
+            // instance drawing), so looking for it costs next to nothing
+            usleep(found_ ? 4000 : 50000);
             const double t = now();
-            if (owner().load() != this) { planeSet(0); if (found_) { found_ = false; } continue; }
+            if (owner().load() != this || failed_.load()) { planeSet(0); if (found_) { found_ = false; } continue; }
             if (fd_ < 0) { if (t - lastScan < 2.0) continue; lastScan = t; if (!openDisplay()) continue; }
             const double tc = now();
             ModeCrtc* c = drm_.getCrtc(fd_, crtc_);   // waits while MPC's commit is in the kernel
@@ -1737,23 +1562,23 @@ private:
             {
                 if (t - lastScan < 0.5) continue;
                 lastScan = t;
-                realtime(false);
                 // where the skin puts it, every half second; the whole screen at most every 30 s
                 const bool full = t - lastFull >= 30.0;
                 if (full) lastFull = t;
-                if (findCanvas(m->s, full) && !adopt()) { closeDisplay(); return; }
+                if (findCanvas(m->s, full) && !adopt()) giveUp("the canvas isn't the size GPU Face draws");
                 continue;
             }
             const bool due = t >= nextFrame;
             if (!planeTried_) { planeTried_ = true; planeOn_ = planeSetup(m->s); }
-            if (planeOn_)
+            if (!planeOn_) { giveUp("no hardware layer"); continue; }
+            if (planeShowFails_ >= 3) { giveUp("the display refuses to show the layer"); continue; }
             {
                 // Layer mode. Shown while every canvas row has its left marker on the screen (the
                 // page is up and nothing covers its left edge), cut at the Q-Link panel's edge while
                 // that covers the right edge of most rows, hidden otherwise.
                 if (!srcTried_) { srcTried_ = true; findSource(m->s); }   // read only, for planeUpdateMask
                 const bool look = flipped || t - m->visAt >= 0.1 || m->vis.size() != (size_t)ch_;
-                if (look) visible(*m, t);
+                if (look) { visible(*m, t); readPage(*m); }
                 int rows = 0, clipped = 0;
                 for (int y = 0; y < ch_; ++y) { rows += m->vis[(size_t)y]; clipped += m->rclip[(size_t)y]; }
                 // up while most rows show their marker (a notice over the lower rows leaves it up,
@@ -1769,132 +1594,26 @@ private:
                 }
                 planeSet(want);
             }
-            else
-            {
-            // the shown buffer's rows: after a flip, and ten times a second
-            if (flipped || t - m->visAt >= 0.1)
-            {
-                if (visible(*m, t) == 0)
-                {
-                    if (++unseen > 50) { found_ = false; unseen = 0; logf("canvas: gone, looking again"); }
-                    continue;
-                }
-                unseen = 0;
-            }
-            else if (!anyVisible(*m)) continue;
-            if (!srcTried_) { srcTried_ = true; findSource(m->s); }
-            if (haveSrc_ && !srcAlive()) { logf("source: MPC's mapping went away: writing the screen buffers"); dropSource(); }
-            if (haveSrc_)
-            {
-                // Source mode. 1. MPC's picture: when MPC has painted over the canvas there (a
-                // readout or popup on it, a page change), the head goes back in.
-                if (t - src_.visAt >= 0.1) { visible(src_, t); if (panelLog_) logPanel(); }
-                if (m->reopened) { m->reopened = false; m->valid = false; }
-                if (src_.reopened && anyVisible(src_))
-                {
-                    // the Q-Link panel went away: the head goes back where it was
-                    src_.reopened = false;
-                    blit(src_, true);
-                    m->valid = false;
-                }
-                else if (anyVisible(src_) && !intact(src_))
-                {
-                    if (src_.valid) ++srcRepaints_;
-                    src_.valid = false;
-                    blit(src_, true);
-                    m->valid = false;   // the screen too, at once (all but MPC's own pixels)
-                }
-                // 2. A flip brought MPC's picture as the accelerator copied it: the head is there,
-                //    at most a frame or two old. The moving parts of the last two frames are written
-                //    again (all of the head if MPC had just painted over it in its picture).
-                if (flipped)
-                {
-                    // MPC's picture was written in full since the last flip (MPC had painted over the
-                    // head: a page change, a popup): the accelerator may have copied it half done,
-                    // so the screen gets all of the head again
-                    const bool redrawn = srcFulls_ != srcFullsAtFlip_;
-                    srcFullsAtFlip_ = srcFulls_;
-                    if (redrawn) m->valid = false;
-                    else if (src_.valid && src_.shadow.size() == (size_t)cw_ * ch_)
-                    {
-                        m->shadow = src_.shadow;
-                        std::memcpy(m->wit, src_.wit, sizeof m->wit);
-                        m->valid = true;
-                        m->serial = src_.serial;
-                    }
-                    // the accelerator's copy is at most a frame old: the last frame's box again
-                    m->pending = lastD_;
-                    // A flip without the head (MPC painted over it in its picture just before) breaks
-                    // most witnesses; a few off are rewritten by the copy's witness step
-                    int shown = 0;
-                    const int bad = m->valid ? witnessMisses(*m, shown) : 0;
-                    if (!m->valid || bad >= std::max(3, shown / 4)) { ++late_; if (m->valid) ++repaints_; m->valid = false; blit(*m, true); }
-                    else { ++ready_; if (bad) ++partial_; blit(*m, false, true); }
-                }
-                else if (!intact(*m)) { if (m->valid) ++repaints_; m->valid = false; blit(*m, true); }
-                // 3. the next frame of the moving parts: into MPC's picture and onto the screen
-                if (due) { nextFrame = t + 1.0 / kFps; drawFrame(false); }
-                if (src_.serial != serial_ && anyVisible(src_)) blit(src_, false);
-                if (m->serial != serial_) blit(*m, false);
-            }
-            else
-            {
-            // 1. the shown buffer: a flip that brought a screen without the head is fixed at once
-            //    (it shows for a moment: what step 2 is there to prevent)
-            if (!intact(*m))
-            {
-                if (flipped) ++late_;
-                if (m->valid) ++repaints_;
-                m->valid = false;
-                blit(*m, true);
-            }
-            else if (flipped) ++ready_;
-            // 2. the hidden buffers: MPC paints its next screen there, canvas and all, then flips to
-            //    it. As soon as the canvas there has been painted over (its witnesses changed), the
-            //    head goes back in, so the flip shows it already there.
-            for (int i = 0; i < nmaps_; ++i)
-            {
-                FbMap& o = maps_[i];
-                if (o.fbId == fb) continue;
-                if (t - o.visAt >= 0.1 && visible(o, t) == 0) continue;
-                if (!anyVisible(o) || intact(o)) continue;
-                if (o.valid) ++repaints_;
-                o.valid = false;
-                ++ahead_;
-                blit(o, true);
-            }
-            // 3. the next frame of the moving parts, into the shown buffer
-            if (due) { nextFrame = t + 1.0 / kFps; realtime(false); drawFrame(false); }
-            if (m->serial != serial_) blit(*m, false);
-            }
-            }
             if (t - statAt >= 5.0)
             {
-                realtime(false);
                 const double s = t - statAt;
-                logf("stats: %.1f fps, build %.2f ms, draw %.2f ms, copy %.2f ms (%d px), %.1f flips/s (%.1f with the head ready, %.1f fixed after), %.1f put back ahead/s, %.1f repaints/s, %d aborted, cpu %.1f %% (thread %.1f %%)",
+                logf("stats: %.1f fps, build %.2f ms, draw %.2f ms, copy %.2f ms (%d px), %.1f flips/s, cpu %.1f %% (thread %.1f %%)",
                      frames_ / s, frames_ ? buildCpu_ / frames_ * 1e3 : 0.0, frames_ ? drawCpu_ / frames_ * 1e3 : 0.0,
-                     blits_ ? blitCpu_ / blits_ * 1e3 : 0.0, blits_ ? pixels_ / blits_ : 0, flips_ / s, ready_ / s, late_ / s, ahead_ / s,
-                     repaints_ / s, aborts_, (buildCpu_ + drawCpu_ + blitCpu_) / s * 100.0, (cpu() - statCpu) / s * 100.0);
-                if (planeOn_)
-                    logf("  layer: plane %u %s, shown %d times, hidden %d, cut at the Q-Link panel %d, copying %.1f ms/s, longest wait for the display %.1f ms",
-                         planeId_, planeW_ ? "on" : "off", planeShows_, planeHides_, planeTrims_, scrCopyCpu_ / s * 1e3, crtcMax_ * 1e3);
-                else if (haveSrc_)
-                    logf("  source (%s): MPC painted over the head %.1f times/s, %.1f flips/s with a few witnesses off, %d px of MPC's left alone, copying %.1f ms/s into MPC's picture + %.1f ms/s onto the screen, longest wait for the display %.1f ms",
-                         srcHow_.c_str(), srcRepaints_ / s, partial_ / s, guarded_, srcCopyCpu_ / s * 1e3, scrCopyCpu_ / s * 1e3, crtcMax_ * 1e3);
-                else
-                    logf("  screen buffers only, longest wait for the display %.1f ms", crtcMax_ * 1e3);
+                     blits_ ? blitCpu_ / blits_ * 1e3 : 0.0, blits_ ? pixels_ / blits_ : 0, flips_ / s,
+                     (buildCpu_ + drawCpu_ + blitCpu_) / s * 100.0, (cpu() - statCpu) / s * 100.0);
+                logf("  layer: plane %u %s, shown %d times, hidden %d, cut at the Q-Link panel %d, copying %.1f ms/s, longest wait for the display %.1f ms",
+                     planeId_, planeW_ ? "on" : "off", planeShows_, planeHides_, planeTrims_, scrCopyCpu_ / s * 1e3, crtcMax_ * 1e3);
                 if (useGpu_ && frames_)
-                    logf("  gpu: segments %.2f ms, submit %.2f ms, read back %.2f ms a frame (%d segments)",
-                         segCpu_ / frames_ * 1e3, submitCpu_ / frames_ * 1e3, readCpu_ / frames_ * 1e3, gpu_.segs);
-                frames_ = blits_ = repaints_ = flips_ = aborts_ = pixels_ = ready_ = late_ = ahead_ = srcRepaints_ = guarded_ = partial_ = 0;
-                crtcMax_ = srcCopyCpu_ = scrCopyCpu_ = 0;
+                    logf("  gpu: segments %.2f ms, submit %.2f ms, read back %.2f ms a frame (%ld px; %d segments)",
+                         segCpu_ / frames_ * 1e3, submitCpu_ / frames_ * 1e3, readCpu_ / frames_ * 1e3, readPx_ / frames_, gpu_.segs);
+                frames_ = blits_ = flips_ = pixels_ = 0;
+                readPx_ = 0;
+                crtcMax_ = scrCopyCpu_ = 0;
                 planeShows_ = planeHides_ = planeTrims_ = 0;
                 drawCpu_ = blitCpu_ = buildCpu_ = segCpu_ = submitCpu_ = readCpu_ = 0;
                 statAt = t; statCpu = cpu();
             }
         }
-        realtime(false);
         closeDisplay();
         gpu_.shutdown();
         cm_live_free(live_);
@@ -1910,6 +1629,7 @@ public:
     void pause() {}
     void stop() {}
     bool on() const { return false; }
+    bool failed() const { return false; }
 };
 #endif
 

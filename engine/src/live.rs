@@ -54,13 +54,44 @@ pub struct Snapshot {
     /// posture has moved by more than a tenth of a pixel or the level by more than 0.5 dB, so a
     /// held posture is not drawn again
     seen: std::sync::Mutex<[f64; N_ARTIC + 1]>,
+    /// the GPU drawing's extras (live_rich.rs): the airway's sound (pressure, flow, areas), the
+    /// voice's pitch and noise, about 60 times a second, as f32 bits
+    tele: [AtomicU32; crate::live_rich::TELE_SLOTS],
+    tele_serial: AtomicU32,
+    /// what is being said or sung, the mode, and the body (try_lock on the audio thread)
+    pub(crate) said: std::sync::Mutex<crate::live_rich::Said>,
 }
 
 impl Default for Snapshot {
     fn default() -> Self {
-        let s = Snapshot { vals: std::array::from_fn(|_| AtomicU64::new(0)), serial: AtomicU32::new(0), seen: std::sync::Mutex::new([f64::NAN; N_ARTIC + 1]) };
+        let s = Snapshot {
+            vals: std::array::from_fn(|_| AtomicU64::new(0)),
+            serial: AtomicU32::new(0),
+            seen: std::sync::Mutex::new([f64::NAN; N_ARTIC + 1]),
+            tele: std::array::from_fn(|_| AtomicU32::new(0)),
+            tele_serial: AtomicU32::new(0),
+            said: std::sync::Mutex::new(crate::live_rich::Said::default()),
+        };
         s.publish(&NEUTRAL, 0.0);
         s
+    }
+}
+
+impl Snapshot {
+    /// The audio thread: the telemetry's values (atomic stores only).
+    pub fn publish_tele(&self, t: &crate::live_rich::Tele) {
+        t.store(&self.tele);
+        self.tele_serial.fetch_add(1, Ordering::Release);
+    }
+    pub fn tele_serial(&self) -> u32 {
+        self.tele_serial.load(Ordering::Acquire)
+    }
+    pub(crate) fn read_tele(&self, out: &mut crate::live_rich::Tele) {
+        out.load(&self.tele);
+    }
+    /// what read() gives, for the GPU drawing
+    pub(crate) fn posture(&self) -> (HumanArtic, f64) {
+        self.read()
     }
 }
 
@@ -101,6 +132,10 @@ pub const HOT: u8 = 1;
 pub const FILL: u8 = 2;
 /// a line drawn only inside the FILL polygon
 pub const CLIPPED: u8 = 3;
+/// text (GPU drawing only, live_rich.rs): points[first] is the anchor (x, y), then one (x, code
+/// point) pair a glyph, pen positions on the baseline; width is the size in px, o0 the opacity,
+/// pad[0] 1 = turned half a turn about the anchor, 2 = mirrored about the anchor's x
+pub const TEXT: u8 = 4;
 
 /// One draw command: `count` points from `first` in the point list (x, y pairs, screen px from the
 /// head box's top-left corner); width in px; opacity from `o0` at the first point to `o1` at the last.
@@ -151,7 +186,7 @@ pub struct View {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Mode {
+pub(crate) enum Mode {
     /// the moving parts of every outline (the static parts are in the static picture)
     Moving,
     /// the parts that never move, once (build_static)
@@ -161,22 +196,26 @@ enum Mode {
 }
 
 pub struct Live {
-    snap: std::sync::Arc<Snapshot>,
-    view: View,
-    tract: HumanVocalTract,
+    pub(crate) snap: std::sync::Arc<Snapshot>,
+    pub(crate) view: View,
+    pub(crate) tract: HumanVocalTract,
     frame: HumanFrame,
+    /// the GPU drawing's last posture, with its tract and head (compute())
+    geo: Option<(HumanArtic, HumanFrame, head::Head)>,
     pub cmds: Vec<Cmd>,
     pub pts: Vec<f32>,
     built: Option<u32>,
-    mode: Mode,
+    pub(crate) mode: Mode,
     /// the splittable outline being emitted (counts up through a build)
     site: usize,
     /// per site: how many leading and trailing points never move (from the probes)
     split: Vec<(usize, usize)>,
     probes: Vec<Vec<Vec<(f32, f32)>>>,
+    /// the GPU drawing (live_rich.rs): the desktop anatomy view's look; None: the skin's
+    pub(crate) rich: Option<Box<crate::live_rich::Rich>>,
 }
 
-fn chaikin(p: &[Vec2], it: usize) -> Vec<Vec2> {
+pub(crate) fn chaikin(p: &[Vec2], it: usize) -> Vec<Vec2> {
     let mut p = p.to_vec();
     for _ in 0..it {
         if p.len() < 3 {
@@ -262,6 +301,7 @@ impl Live {
             view,
             tract: HumanVocalTract::new(BODY_MALE),
             frame: HumanFrame::with_capacity(),
+            geo: None,
             cmds: Vec::with_capacity(256),
             pts: Vec::with_capacity(16384),
             built: None,
@@ -269,9 +309,45 @@ impl Live {
             site: 0,
             split: Vec::new(),
             probes: Vec::new(),
+            rich: None,
         };
         l.learn_static();
         l
+    }
+
+    /// The GPU drawing (live_rich.rs): the whole head in a `box_w` x `box_h` box as the desktop
+    /// anatomy view frames it, facing left, with the desktop's extras.
+    pub fn new_rich(snap: std::sync::Arc<Snapshot>, box_w: f64, box_h: f64) -> Live {
+        let view = crate::live_rich::rich_view(box_w, box_h);
+        let mut l = Live {
+            snap,
+            view,
+            tract: HumanVocalTract::new(BODY_MALE),
+            frame: HumanFrame::with_capacity(),
+            geo: None,
+            cmds: Vec::with_capacity(1024),
+            pts: Vec::with_capacity(32768),
+            built: None,
+            mode: Mode::Probe,
+            site: 0,
+            split: Vec::new(),
+            probes: Vec::new(),
+            rich: Some(Box::new(crate::live_rich::Rich::new(box_w, box_h))),
+        };
+        l.learn_static();
+        l
+    }
+
+    /// The tract for another body (the GPU drawing follows the voice's body): the parts that never
+    /// move are learned again.
+    pub(crate) fn set_body(&mut self, body: chimera::anatomy::human::HumanBody) {
+        self.tract = HumanVocalTract::new(body);
+        self.geo = None;
+        self.learn_static();
+    }
+
+    pub(crate) fn is_moving(&self) -> bool {
+        self.mode == Mode::Moving
     }
 
     /// Which part of each outline never moves: the points every extreme posture shares with the
@@ -353,13 +429,16 @@ impl Live {
         self.mode = Mode::Static;
         self.cmds.clear();
         self.pts.clear();
+        if let Some(r) = self.rich.as_mut() {
+            r.static_dirty = false;
+        }
         self.draw(&NEUTRAL, 0.0);
         self.mode = Mode::Moving;
         self.built = None;
         self.cmds.len()
     }
 
-    fn hp(&self, p: Vec2) -> (f32, f32) {
+    pub(crate) fn hp(&self, p: Vec2) -> (f32, f32) {
         let x = (p.x - self.view.x0) * self.view.scale;
         let x = if self.view.mirror { self.view.box_w - x } else { x };
         (x as f32, ((self.view.y1 - p.y) * self.view.scale) as f32)
@@ -367,7 +446,7 @@ impl Live {
 
     /// One outline. Plain lines and hot lines of one opacity, open, are split into the part that
     /// never moves (the static picture) and the part that does; everything else is always moving.
-    fn push(&mut self, kind: u8, pts: &[Vec2], c: Rgb, w: f32, o0: f32, o1: f32, closed: bool) {
+    pub(crate) fn push(&mut self, kind: u8, pts: &[Vec2], c: Rgb, w: f32, o0: f32, o1: f32, closed: bool) {
         let splittable = (kind == LINE || kind == HOT) && o0 == o1;
         if splittable {
             let site = self.site;
@@ -420,7 +499,7 @@ impl Live {
             self.emit(kind, pts, c, w, o0, o1, closed);
         }
     }
-    fn emit(&mut self, kind: u8, pts: &[Vec2], c: Rgb, w: f32, o0: f32, o1: f32, closed: bool) {
+    pub(crate) fn emit(&mut self, kind: u8, pts: &[Vec2], c: Rgb, w: f32, o0: f32, o1: f32, closed: bool) {
         if pts.len() < 2 {
             return;
         }
@@ -466,6 +545,9 @@ impl Live {
     /// The draw list for the posture now. Returns false when nothing changed since the last build
     /// (and `force` is false): the list is then as it was.
     pub fn build(&mut self, force: bool) -> bool {
+        if self.rich.is_some() {
+            return self.build_rich(force, None);
+        }
         let serial = self.snap.serial();
         if !force && self.built == Some(serial) {
             return false;
@@ -478,9 +560,38 @@ impl Live {
         true
     }
 
+    /// the GPU drawing's (live_rich.rs) or the skin's
+    pub(crate) fn draw(&mut self, a: &HumanArtic, level: f64) {
+        if self.rich.is_some() {
+            self.draw_rich(a);
+        } else {
+            self.draw_plain(a, level);
+        }
+    }
+
+    /// the tract and the head for posture `a` (the frame is kept in self.frame)
+    /// The tract and the head for posture `a`: the last ones again while the posture holds (the
+    /// GPU drawing runs 20 times a second and the posture often stands still while the sound moves)
+    pub(crate) fn compute(&mut self, a: &HumanArtic) -> (HumanFrame, head::Head) {
+        self.site = 0;
+        if let Some((ka, f, h)) = self.geo.take() {
+            if ka == *a {
+                return (f, h);
+            }
+            self.frame = f;   // its buffers, for the new frame
+        }
+        self.tract.compute(a, &mut self.frame);
+        let f = std::mem::replace(&mut self.frame, HumanFrame::with_capacity());
+        let h = head::head(&self.tract, &f, a);
+        (f, h)
+    }
+    pub(crate) fn keep_frame(&mut self, a: &HumanArtic, f: HumanFrame, h: head::Head) {
+        self.geo = Some((*a, f, h));
+    }
+
     /// Every outline of the head for posture `a` and output level `level`, in the skin's order,
     /// through push() (which keeps what the mode asks for).
-    fn draw(&mut self, a: &HumanArtic, level: f64) {
+    fn draw_plain(&mut self, a: &HumanArtic, level: f64) {
         let a = *a;
         self.site = 0;
         self.tract.compute(&a, &mut self.frame);

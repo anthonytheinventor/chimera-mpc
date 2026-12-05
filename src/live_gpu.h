@@ -27,7 +27,9 @@
 #include <ctime>
 #include <string>
 #include <type_traits>
+#include <algorithm>
 #include <vector>
+#include "live_font.h"
 #if defined(__linux__)
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -67,7 +69,8 @@ enum : GLenum
     GL_BLEND = 0x0BE2, GL_STENCIL_TEST = 0x0B90, GL_SCISSOR_TEST = 0x0C11, GL_DEPTH_TEST = 0x0B71, GL_DITHER = 0x0BD0,
     GL_ONE = 1, GL_ZERO = 0, GL_ONE_MINUS_SRC_ALPHA = 0x0303, GL_FUNC_ADD = 0x8006,
     GL_ALWAYS = 0x0207, GL_EQUAL = 0x0202, GL_KEEP = 0x1E00, GL_INVERT = 0x150A,
-    GL_PACK_ALIGNMENT = 0x0D05, GL_PACK_ROW_LENGTH = 0x0D02, GL_FALSE = 0, GL_TRUE = 1
+    GL_PACK_ALIGNMENT = 0x0D05, GL_PACK_ROW_LENGTH = 0x0D02, GL_FALSE = 0, GL_TRUE = 1,
+    GL_R8 = 0x8229, GL_RED = 0x1903, GL_UNPACK_ALIGNMENT = 0x0CF5
 };
 } // namespace gl
 
@@ -128,6 +131,7 @@ struct GlFns
     void (*glActiveTexture)(gl::GLenum) = nullptr;
     void (*glTexStorage2D)(gl::GLenum, gl::GLsizei, gl::GLenum, gl::GLsizei, gl::GLsizei) = nullptr;
     void (*glTexParameteri)(gl::GLenum, gl::GLenum, gl::GLint) = nullptr;
+    void (*glTexSubImage2D)(gl::GLenum, gl::GLint, gl::GLint, gl::GLint, gl::GLsizei, gl::GLsizei, gl::GLenum, gl::GLenum, const void*) = nullptr;
     void (*glGenFramebuffers)(gl::GLsizei, gl::GLuint*) = nullptr;
     void (*glDeleteFramebuffers)(gl::GLsizei, const gl::GLuint*) = nullptr;
     void (*glBindFramebuffer)(gl::GLenum, gl::GLuint) = nullptr;
@@ -200,7 +204,7 @@ struct GlFns
         G(glVertexAttribPointer, "glVertexAttribPointer"); G(glEnableVertexAttribArray, "glEnableVertexAttribArray");
         G(glVertexAttribDivisor, "glVertexAttribDivisor"); G(glDrawArrays, "glDrawArrays"); G(glDrawArraysInstanced, "glDrawArraysInstanced");
         G(glGenTextures, "glGenTextures"); G(glDeleteTextures, "glDeleteTextures"); G(glBindTexture, "glBindTexture");
-        G(glActiveTexture, "glActiveTexture"); G(glTexStorage2D, "glTexStorage2D"); G(glTexParameteri, "glTexParameteri");
+        G(glActiveTexture, "glActiveTexture"); G(glTexStorage2D, "glTexStorage2D"); G(glTexParameteri, "glTexParameteri"); G(glTexSubImage2D, "glTexSubImage2D");
         G(glGenFramebuffers, "glGenFramebuffers"); G(glDeleteFramebuffers, "glDeleteFramebuffers"); G(glBindFramebuffer, "glBindFramebuffer");
         G(glFramebufferTexture2D, "glFramebufferTexture2D"); G(glCheckFramebufferStatus, "glCheckFramebufferStatus");
         G(glGenRenderbuffers, "glGenRenderbuffers"); G(glDeleteRenderbuffers, "glDeleteRenderbuffers"); G(glBindRenderbuffer, "glBindRenderbuffer");
@@ -286,6 +290,39 @@ precision mediump float;
 out vec4 o;
 void main() { o = vec4(0.0); }
 )";
+// text (GPU drawing only, engine/src/live_rich.rs): one quad a glyph from the distance-field atlas
+// (live_font.h), drawn as CHIMERA's label() draws text: a black outline under it, then the glyph
+// added ("lighter"); premultiplied, blend ONE, ONE_MINUS_SRC_ALPHA
+static const char* kTextVs = R"(#version 300 es
+layout(location = 0) in vec2 corner;
+layout(location = 1) in vec4 rect;   // x0, y0, x1, y1 (px)
+layout(location = 2) in vec4 uv;     // u0, v0, u1, v1
+layout(location = 3) in vec4 col;    // rgb, opacity
+layout(location = 4) in vec4 prm;    // screen px per atlas px, halo half width (px, 0: none)
+uniform vec2 uSize;
+out vec2 vUv; flat out vec4 vCol; flat out vec4 vPrm;
+void main() {
+    vec2 t = corner * 0.5 + 0.5;
+    vec2 p = mix(rect.xy, rect.zw, t);
+    vUv = mix(uv.xy, uv.zw, t); vCol = col; vPrm = prm;
+    gl_Position = vec4(p / uSize * 2.0 - 1.0, 0.0, 1.0);
+}
+)";
+static const char* kTextFs = R"(#version 300 es
+precision highp float;
+uniform sampler2D uAtlas;
+uniform float uSpread;   // atlas px of distance either side of the outline
+in vec2 vUv; flat in vec4 vCol; flat in vec4 vPrm;
+out vec4 o;
+void main() {
+    float d = (texture(uAtlas, vUv).r - 0.5) * 2.0 * uSpread * vPrm.x;   // screen px inside the outline
+    float g = clamp(0.5 + d, 0.0, 1.0);
+    float h = vPrm.y > 0.0 ? clamp(0.5 + d + vPrm.y, 0.0, 1.0) : 0.0;
+    float a = vCol.a;
+    if (g <= 0.0 && h <= 0.0) discard;
+    o = vec4(vCol.rgb * g * a, h * a);
+}
+)";
 // a quad over the whole target
 static const char* kQuadVs = R"(#version 300 es
 layout(location = 0) in vec2 corner;
@@ -328,12 +365,60 @@ void main() {
 }
 )";
 
+// which 8 x 8 tiles of the picture differ from the last picture: one fragment a tile, 1 if any pixel does
+static const char* kDiffFs = R"(#version 300 es
+precision highp float;
+precision highp int;
+uniform highp sampler2D uA;
+uniform highp sampler2D uB;
+uniform vec2 uSize;
+out vec4 o;
+void main() {
+    ivec2 t = ivec2(gl_FragCoord.xy) * 8;
+    ivec2 n = ivec2(uSize);
+    for (int j = 0; j < 8; ++j)
+        for (int i = 0; i < 8; ++i) {
+            ivec2 p = t + ivec2(i, j);
+            if (p.x < n.x && p.y < n.y && texelFetch(uA, p, 0) != texelFetch(uB, p, 0)) { o = vec4(1.0); return; }
+        }
+    o = vec4(0.0);
+}
+)";
+// the changed tiles packed side by side, to read them back in one go: one instance a tile, its slot
+// in the packed picture and its place in the picture (px)
+static const char* kGatherVs = R"(#version 300 es
+layout(location = 0) in vec2 corner;
+layout(location = 1) in vec4 tile;
+uniform vec2 uSize;
+flat out ivec2 vOff;
+void main() {
+    vec2 p = tile.xy + (corner * 0.5 + 0.5) * 8.0;
+    gl_Position = vec4(p / uSize * 2.0 - 1.0, 0.0, 1.0);
+    vOff = ivec2(tile.zw) - ivec2(tile.xy);
+}
+)";
+static const char* kGatherFs = R"(#version 300 es
+precision highp float;
+uniform highp sampler2D uSrc;
+flat in ivec2 vOff;
+out vec4 o;
+void main() { o = texelFetch(uSrc, ivec2(gl_FragCoord.xy) + vOff, 0); }
+)";
+
 class GpuRaster
 {
 public:
     int W = 0, H = 0;
     std::vector<uint32_t> pic;   // XRGB, 0 = black
-    Rect dirty;                  // what the last frame() changed in pic
+    // The picture in kTile x kTile tiles: the ones the last frame changed in pic (the GPU compares
+    // each picture with the last, so only those are read back), and the box round them
+    static constexpr int kTile = 8;
+    int TW = 0, TH = 0;
+    std::vector<uint8_t> dirtyTiles;
+    Rect dirty;
+    long readPx = 0;             // px the last frame read back (the tiles, and the list of them)
+    bool tiles = false;          // the GPU finds the changed tiles (false: why in tilesWhy)
+    std::string tilesWhy;
     std::string renderer;        // GL_RENDERER, GL_VERSION
     // timings of the last frame, ms of this thread's CPU: building the segments, submitting, reading back
     double tBuild = 0, tSubmit = 0, tRead = 0; int segs = 0;
@@ -343,7 +428,12 @@ public:
     bool init(int w, int h, bool allowSoftware, std::string& why)
     {
         W = w; H = h; QW = (w + 3) / 4; QH = (h + 3) / 4;
+        TW = (w + kTile - 1) / kTile; TH = (h + kTile - 1) / kTile;
+        PH = ((TW * TH + kPackRow - 1) / kPackRow) * kTile;
         pic.assign((size_t)w * h, 0);
+        dirtyTiles.assign((size_t)TW * TH, 0);
+        tileFlags_.assign((size_t)TW * TH, 0);
+        packed_.assign((size_t)kPackRow * kTile * PH, 0);
         if (!f_.load(why)) return false;
         if (!openDisplay(why)) return false;
         f_.eglBindAPI(gl::EGL_OPENGL_ES_API);
@@ -372,16 +462,19 @@ public:
         {
             if (ok_)
             {
-                const gl::GLuint fbs[] = {fbA_, fbS_, fbD_};
-                f_.glDeleteFramebuffers(3, fbs);
-                const gl::GLuint tx[] = {txA_, txS_, txD_};
-                f_.glDeleteTextures(3, tx);
+                const gl::GLuint fbs[] = {fbA_, fbS_, fbD_[0], fbD_[1], fbT_, fbP_};
+                f_.glDeleteFramebuffers(6, fbs);
+                const gl::GLuint tx[] = {txA_, txS_, txD_[0], txD_[1], txT_, txP_};
+                f_.glDeleteTextures(6, tx);
+                f_.glDeleteBuffers(1, &vbGather_);
+                f_.glDeleteVertexArrays(1, &vaGather_);
                 f_.glDeleteRenderbuffers(1, &rbSt_);
-                const gl::GLuint bufs[] = {vbQuad_, vbStatic_, vbMoving_, vbFill_};
-                f_.glDeleteBuffers(4, bufs);
-                const gl::GLuint vas[] = {vaStatic_, vaMoving_, vaFill_, vaQuad_};
-                f_.glDeleteVertexArrays(4, vas);
-                for (gl::GLuint p : {pBeam_, pFill_, pDown_, pFinal_}) if (p) f_.glDeleteProgram(p);
+                const gl::GLuint bufs[] = {vbQuad_, vbStatic_, vbMoving_, vbFill_, vbText_};
+                f_.glDeleteBuffers(5, bufs);
+                const gl::GLuint vas[] = {vaStatic_, vaMoving_, vaFill_, vaQuad_, vaText_};
+                f_.glDeleteVertexArrays(5, vas);
+                f_.glDeleteTextures(1, &txAtlas_);
+                for (gl::GLuint p : {pBeam_, pFill_, pDown_, pFinal_, pText_, pDiff_, pGather_}) if (p) f_.glDeleteProgram(p);
             }
             f_.eglMakeCurrent(dpy_, nullptr, nullptr, nullptr);
             f_.eglDestroyContext(dpy_, ctx_);
@@ -403,36 +496,42 @@ public:
         for (int k = 0; k < n; ++k) addCmd(c[k], pts, statBatches_, box);
         upload(vbStatic_, inst_);
         nStatic_ = (int)(inst_.size() / kFloats);
-        movBatches_.clear(); fill_.clear(); prevBox_ = Rect();
-        render(Rect{0, 0, W, H});
+        movBatches_.clear(); fill_.clear(); text_.clear();
+        render(true);
     }
 
-    // One frame: the static parts and these moving parts, read back where the moving parts are or were.
+    // the whole last picture (tests only: checks that what was read back is all that changed)
+    void readAll(std::vector<uint32_t>& out)
+    {
+        out.assign((size_t)W * H, 0);
+        f_.glBindFramebuffer(gl::GL_FRAMEBUFFER, fbD_[cur_ ^ 1]);
+        f_.glPixelStorei(gl::GL_PACK_ALIGNMENT, 4);
+        f_.glReadPixels(0, 0, W, H, gl::GL_RGBA, gl::GL_UNSIGNED_BYTE, out.data());
+        f_.glBindFramebuffer(gl::GL_FRAMEBUFFER, 0);
+    }
+
+    // One frame: the static parts and these moving parts, read back where the picture changed.
     void frame(const ChimeraLiveCmd* c, int n, const float* pts)
     {
         const double t0 = clk();
-        movBatches_.clear(); inst_.clear(); fill_.clear();
-        Rect box;
+        movBatches_.clear(); inst_.clear(); fill_.clear(); text_.clear();
         for (int k = 0; k < n; ++k)
         {
+            Rect cb;
             if (c[k].kind == kFill)
             {
                 const float* p = pts + 2 * c[k].first;
                 fill_.assign(p, p + 2 * c[k].count);
-                continue;
             }
-            addCmd(c[k], pts, movBatches_, box);
+            else if (c[k].kind == kText) addText(c[k], pts, cb);
+            else addCmd(c[k], pts, movBatches_, cb);
         }
         segs = nStatic_ + (int)(inst_.size() / kFloats);
         tBuild = clk() - t0;
         upload(vbMoving_, inst_);
         if (!fill_.empty()) upload(vbFill_, fill_);
-        // the glow reaches 4 px x (2 for the block and its blur + 1 for the enlarging) beyond a line
-        const int g = 14;
-        const Rect now = box.empty() ? box : Rect{box.x0 - g, box.y0 - g, box.x1 + g, box.y1 + g};
-        const Rect r = now.unite(prevBox_).clip(W, H);
-        prevBox_ = now;
-        render(r);
+        if (!text_.empty()) upload(vbText_, text_);
+        render(false);
     }
 
 private:
@@ -449,12 +548,124 @@ private:
     gl::GLint uBeamSize_ = -1, uBeamOver_ = -1, uFillSize_ = -1, uDownSrc_ = -1, uDownSize_ = -1, uFinPic_ = -1, uFinSmall_ = -1, uFinSize_ = -1;
     gl::GLuint vbQuad_ = 0, vbStatic_ = 0, vbMoving_ = 0, vbFill_ = 0;
     gl::GLuint vaStatic_ = 0, vaMoving_ = 0, vaFill_ = 0, vaQuad_ = 0;
-    gl::GLuint txA_ = 0, txS_ = 0, txD_ = 0, rbSt_ = 0, fbA_ = 0, fbS_ = 0, fbD_ = 0;
+    gl::GLuint txA_ = 0, txS_ = 0, txD_[2] = {0, 0}, rbSt_ = 0, fbA_ = 0, fbS_ = 0, fbD_[2] = {0, 0};
     std::vector<float> inst_, fill_, simp_;
     std::vector<uint8_t> keep_;
     std::vector<Batch> statBatches_, movBatches_;
     int nStatic_ = 0;
-    Rect prevBox_;
+    // text: glyph instances (kTextFloats each), the atlas
+    static constexpr int kTextFloats = 16;
+    std::vector<float> text_;
+    gl::GLuint pText_ = 0, vbText_ = 0, vaText_ = 0, txAtlas_ = 0;
+    gl::GLint uTextSize_ = -1, uTextAtlas_ = -1, uTextSpread_ = -1;
+    // the final picture twice (this frame's and the last, in turn), the tiles that differ, the
+    // changed tiles packed kPackRow to a row
+    static constexpr int kPackRow = 64;
+    int PH = 0;
+    int cur_ = 0;
+    gl::GLuint pDiff_ = 0, pGather_ = 0, txT_ = 0, fbT_ = 0, txP_ = 0, fbP_ = 0, vbGather_ = 0, vaGather_ = 0;
+    gl::GLint uDiffA_ = -1, uDiffB_ = -1, uDiffSize_ = -1, uGatherSize_ = -1, uGatherSrc_ = -1;
+    std::vector<uint32_t> tileFlags_, packed_;
+    std::vector<float> gather_;
+    std::vector<int> changed_;
+
+    static const font::Glyph* glyph(uint32_t cp)
+    {
+        int lo = 0, hi = font::kGlyphCount - 1;
+        while (lo <= hi)
+        {
+            const int m = (lo + hi) / 2;
+            if (font::kGlyphs[m].cp == cp) return &font::kGlyphs[m];
+            if (font::kGlyphs[m].cp < cp) lo = m + 1; else hi = m - 1;
+        }
+        return nullptr;
+    }
+    // a text command's glyphs into text_ (live.rs TEXT: the anchor, (baseline, 0), then (pen x, code point) a glyph)
+    void addText(const ChimeraLiveCmd& d, const float* pts, Rect& box)
+    {
+        if (d.count < 2) return;
+        const float* p = pts + 2 * d.first;
+        const float ax = p[0], ay = p[1], base = p[2];
+        const float s = d.width / (float)font::kRender;
+        const float halo = d.closed ? std::min(4.0f, std::max(3.0f, d.width * 0.22f)) * 0.5f : 0.0f;
+        const int flags = d.pad[0];
+        for (uint32_t i = 2; i < d.count; ++i)
+        {
+            const font::Glyph* gl = glyph((uint32_t)p[2 * i + 1]);
+            if (!gl || gl->w == 0) continue;
+            float x0 = p[2 * i] + gl->ox * s, y0 = base + gl->oy * s, x1 = x0 + gl->w * s, y1 = y0 + gl->h * s;
+            if (flags & 1) { x0 = 2 * ax - x0; x1 = 2 * ax - x1; y0 = 2 * ay - y0; y1 = 2 * ay - y1; }   // half a turn
+            if (flags & 2) { x0 = 2 * ax - x0; x1 = 2 * ax - x1; }                                       // mirrored
+            const float v[kTextFloats] = {x0, y0, x1, y1,
+                                          (float)gl->x / font::kAtlasW, (float)gl->y / font::kAtlasH,
+                                          (float)(gl->x + gl->w) / font::kAtlasW, (float)(gl->y + gl->h) / font::kAtlasH,
+                                          d.r / 255.0f, d.g / 255.0f, d.b / 255.0f, d.o0,
+                                          s, halo, 0, 0};
+            text_.insert(text_.end(), v, v + kTextFloats);
+            const float e = halo + 2;
+            box = box.unite(Rect{(int)std::floor(std::min(x0, x1) - e), (int)std::floor(std::min(y0, y1) - e),
+                                 (int)std::ceil(std::max(x0, x1) + e) + 1, (int)std::ceil(std::max(y0, y1) + e) + 1});
+        }
+    }
+
+    void readChanged()
+    {
+        // which tiles differ from the last picture
+        f_.glBindFramebuffer(gl::GL_FRAMEBUFFER, fbT_);
+        f_.glViewport(0, 0, TW, TH);
+        f_.glUseProgram(pDiff_);
+        f_.glActiveTexture(gl::GL_TEXTURE0);
+        f_.glBindTexture(gl::GL_TEXTURE_2D, txD_[cur_]);
+        f_.glActiveTexture(gl::GL_TEXTURE0 + 1);
+        f_.glBindTexture(gl::GL_TEXTURE_2D, txD_[cur_ ^ 1]);
+        f_.glUniform1i(uDiffA_, 0); f_.glUniform1i(uDiffB_, 1);
+        f_.glUniform2f(uDiffSize_, (float)W, (float)H);
+        f_.glBindVertexArray(vaQuad_);
+        f_.glDrawArrays(gl::GL_TRIANGLE_STRIP, 0, 4);
+        f_.glActiveTexture(gl::GL_TEXTURE0);
+        f_.glReadPixels(0, 0, TW, TH, gl::GL_RGBA, gl::GL_UNSIGNED_BYTE, tileFlags_.data());
+        readPx = (long)TW * TH;
+        changed_.clear(); gather_.clear();
+        dirty = Rect();
+        for (int ty = 0; ty < TH; ++ty)
+            for (int tx = 0; tx < TW; ++tx)
+            {
+                const size_t i = (size_t)ty * TW + tx;
+                dirtyTiles[i] = tileFlags_[i] != 0;
+                if (!dirtyTiles[i]) continue;
+                const int k = (int)changed_.size();
+                changed_.push_back((int)i);
+                const float v[4] = {(float)(k % kPackRow * kTile), (float)(k / kPackRow * kTile), (float)(tx * kTile), (float)(ty * kTile)};
+                gather_.insert(gather_.end(), v, v + 4);
+                dirty = dirty.unite(Rect{tx * kTile, ty * kTile, std::min(W, (tx + 1) * kTile), std::min(H, (ty + 1) * kTile)});
+            }
+        if (changed_.empty()) return;
+        // those tiles side by side, read back in one go, then each put in its place
+        const int n = (int)changed_.size();
+        const int rows = (n + kPackRow - 1) / kPackRow * kTile;
+        const int pw = kPackRow * kTile;
+        f_.glBindFramebuffer(gl::GL_FRAMEBUFFER, fbP_);
+        f_.glViewport(0, 0, pw, PH);
+        f_.glUseProgram(pGather_);
+        f_.glUniform2f(uGatherSize_, (float)pw, (float)PH);
+        f_.glBindTexture(gl::GL_TEXTURE_2D, txD_[cur_]);
+        f_.glUniform1i(uGatherSrc_, 0);
+        upload(vbGather_, gather_);
+        f_.glBindVertexArray(vaGather_);
+        f_.glDrawArraysInstanced(gl::GL_TRIANGLE_STRIP, 0, 4, n);
+        f_.glBindVertexArray(0);
+        // a part row of tiles is read whole: a call less, and at most kPackRow - 1 tiles more
+        f_.glReadPixels(0, 0, pw, rows, gl::GL_RGBA, gl::GL_UNSIGNED_BYTE, packed_.data());
+        readPx += (long)pw * rows;
+        for (int k = 0; k < n; ++k)
+        {
+            const int tx = changed_[k] % TW, ty = changed_[k] / TW;
+            const int x0 = tx * kTile, w = std::min(kTile, W - x0);
+            const uint32_t* src = &packed_[(size_t)(k / kPackRow * kTile) * pw + (size_t)(k % kPackRow * kTile)];
+            for (int j = 0; j < kTile && ty * kTile + j < H; ++j)
+                std::memcpy(&pic[(size_t)(ty * kTile + j) * W + x0], src + (size_t)j * pw, (size_t)w * 4);
+        }
+    }
 
     static std::string hex(int v) { char b[16]; std::snprintf(b, sizeof b, "0x%x", v); return b; }
     static double clk()
@@ -535,6 +746,20 @@ private:
         pFill_ = program(kFillVs, kFillFs, why); if (!pFill_) return false;
         pDown_ = program(kQuadVs, kDownFs, why); if (!pDown_) return false;
         pFinal_ = program(kQuadVs, kFinalFs, why); if (!pFinal_) return false;
+        pText_ = program(kTextVs, kTextFs, why); if (!pText_) return false;
+        // the changed tiles: without them (a driver that will not build these), every frame is read back whole
+        {
+            std::string w;
+            pDiff_ = program(kQuadVs, kDiffFs, w);
+            pGather_ = pDiff_ ? program(kGatherVs, kGatherFs, w) : 0;
+            tiles = pDiff_ && pGather_;
+            if (!tiles) tilesWhy = w;
+        }
+        uDiffA_ = f_.glGetUniformLocation(pDiff_, "uA"); uDiffB_ = f_.glGetUniformLocation(pDiff_, "uB");
+        uDiffSize_ = f_.glGetUniformLocation(pDiff_, "uSize");
+        uGatherSize_ = f_.glGetUniformLocation(pGather_, "uSize"); uGatherSrc_ = f_.glGetUniformLocation(pGather_, "uSrc");
+        uTextSize_ = f_.glGetUniformLocation(pText_, "uSize"); uTextAtlas_ = f_.glGetUniformLocation(pText_, "uAtlas");
+        uTextSpread_ = f_.glGetUniformLocation(pText_, "uSpread");
         uBeamSize_ = f_.glGetUniformLocation(pBeam_, "uSize"); uBeamOver_ = f_.glGetUniformLocation(pBeam_, "uOver");
         uFillSize_ = f_.glGetUniformLocation(pFill_, "uSize");
         uDownSrc_ = f_.glGetUniformLocation(pDown_, "uSrc"); uDownSize_ = f_.glGetUniformLocation(pDown_, "uSrcSize");
@@ -557,7 +782,43 @@ private:
         f_.glBindBuffer(gl::GL_ARRAY_BUFFER, vbQuad_);
         f_.glEnableVertexAttribArray(0);
         f_.glVertexAttribPointer(0, 2, gl::GL_FLOAT, gl::GL_FALSE, 8, nullptr);
+        // text: the quad's corners, then one instance a glyph
+        f_.glGenBuffers(1, &vbText_);
+        f_.glGenVertexArrays(1, &vaText_);
+        f_.glBindVertexArray(vaText_);
+        f_.glBindBuffer(gl::GL_ARRAY_BUFFER, vbQuad_);
+        f_.glEnableVertexAttribArray(0);
+        f_.glVertexAttribPointer(0, 2, gl::GL_FLOAT, gl::GL_FALSE, 8, nullptr);
+        f_.glBindBuffer(gl::GL_ARRAY_BUFFER, vbText_);
+        for (int i = 0; i < 4; ++i)
+        {
+            f_.glEnableVertexAttribArray((gl::GLuint)(1 + i));
+            f_.glVertexAttribPointer((gl::GLuint)(1 + i), 4, gl::GL_FLOAT, gl::GL_FALSE, kTextFloats * 4, reinterpret_cast<const void*>((intptr_t)(16 * i)));
+            f_.glVertexAttribDivisor((gl::GLuint)(1 + i), 1);
+        }
         f_.glBindVertexArray(0);
+        // the gather: the quad's corners, then one instance a tile
+        f_.glGenBuffers(1, &vbGather_);
+        f_.glGenVertexArrays(1, &vaGather_);
+        f_.glBindVertexArray(vaGather_);
+        f_.glBindBuffer(gl::GL_ARRAY_BUFFER, vbQuad_);
+        f_.glEnableVertexAttribArray(0);
+        f_.glVertexAttribPointer(0, 2, gl::GL_FLOAT, gl::GL_FALSE, 8, nullptr);
+        f_.glBindBuffer(gl::GL_ARRAY_BUFFER, vbGather_);
+        f_.glEnableVertexAttribArray(1);
+        f_.glVertexAttribPointer(1, 4, gl::GL_FLOAT, gl::GL_FALSE, 16, nullptr);
+        f_.glVertexAttribDivisor(1, 1);
+        f_.glBindVertexArray(0);
+        // the atlas (one channel, filtered)
+        f_.glGenTextures(1, &txAtlas_);
+        f_.glBindTexture(gl::GL_TEXTURE_2D, txAtlas_);
+        f_.glTexStorage2D(gl::GL_TEXTURE_2D, 1, gl::GL_R8, font::kAtlasW, font::kAtlasH);
+        f_.glPixelStorei(gl::GL_UNPACK_ALIGNMENT, 1);
+        f_.glTexSubImage2D(gl::GL_TEXTURE_2D, 0, 0, 0, font::kAtlasW, font::kAtlasH, gl::GL_RED, gl::GL_UNSIGNED_BYTE, font::kAtlas);
+        f_.glTexParameteri(gl::GL_TEXTURE_2D, gl::GL_TEXTURE_MIN_FILTER, gl::GL_LINEAR);
+        f_.glTexParameteri(gl::GL_TEXTURE_2D, gl::GL_TEXTURE_MAG_FILTER, gl::GL_LINEAR);
+        f_.glTexParameteri(gl::GL_TEXTURE_2D, gl::GL_TEXTURE_WRAP_S, gl::GL_CLAMP_TO_EDGE);
+        f_.glTexParameteri(gl::GL_TEXTURE_2D, gl::GL_TEXTURE_WRAP_T, gl::GL_CLAMP_TO_EDGE);
         return f_.glGetError() == 0 || (why = "GL error setting up buffers", false);
     }
 
@@ -583,11 +844,14 @@ private:
     }
     bool buildTargets(std::string& why)
     {
-        txA_ = texture(W, H, true); txS_ = texture(QW, QH, true); txD_ = texture(W, H, false);
+        txA_ = texture(W, H, true); txS_ = texture(QW, QH, true);
+        txD_[0] = texture(W, H, false); txD_[1] = texture(W, H, false);
+        txT_ = texture(TW, TH, false); txP_ = texture(kPackRow * kTile, PH, false);
         f_.glGenRenderbuffers(1, &rbSt_);
         f_.glBindRenderbuffer(gl::GL_RENDERBUFFER, rbSt_);
         f_.glRenderbufferStorage(gl::GL_RENDERBUFFER, gl::GL_DEPTH24_STENCIL8, W, H);
-        if (!target(fbA_, txA_, rbSt_, why) || !target(fbS_, txS_, 0, why) || !target(fbD_, txD_, 0, why)) return false;
+        if (!target(fbA_, txA_, rbSt_, why) || !target(fbS_, txS_, 0, why) || !target(fbD_[0], txD_[0], 0, why) || !target(fbD_[1], txD_[1], 0, why)
+            || !target(fbT_, txT_, 0, why) || !target(fbP_, txP_, 0, why)) return false;
         f_.glBindFramebuffer(gl::GL_FRAMEBUFFER, 0);
         f_.glDisable(gl::GL_DITHER);
         f_.glDisable(gl::GL_DEPTH_TEST);
@@ -640,7 +904,7 @@ private:
     // a command's segments into inst_, in batches by blend
     void addCmd(const ChimeraLiveCmd& d, const float* pts, std::vector<Batch>& batches, Rect& box)
     {
-        if (d.kind == kFill || d.count < 2) return;
+        if (d.kind == kFill || d.kind == kText || d.count < 2) return;
         const bool closed = d.closed != 0;
         simplify(pts + 2 * d.first, (int)d.count, closed);
         const int n = (int)simp_.size() / 2;
@@ -711,7 +975,8 @@ private:
         f_.glDisable(gl::GL_STENCIL_TEST);
     }
 
-    void render(const Rect& readRect)
+    // all: read the whole picture back (a new static picture); otherwise only the tiles that changed
+    void render(bool all)
     {
         const double t0 = clk();
         // the beams
@@ -739,6 +1004,18 @@ private:
         f_.glBlendEquation(gl::GL_FUNC_ADD);
         drawBatches(statBatches_, vaStatic_, vbStatic_);
         drawBatches(movBatches_, vaMoving_, vbMoving_);
+        if (!text_.empty())
+        {
+            f_.glUseProgram(pText_);
+            f_.glUniform2f(uTextSize_, (float)W, (float)H);
+            f_.glUniform1f(uTextSpread_, (float)font::kSpread);
+            f_.glActiveTexture(gl::GL_TEXTURE0);
+            f_.glBindTexture(gl::GL_TEXTURE_2D, txAtlas_);
+            f_.glUniform1i(uTextAtlas_, 0);
+            f_.glBlendFunc(gl::GL_ONE, gl::GL_ONE_MINUS_SRC_ALPHA);
+            f_.glBindVertexArray(vaText_);
+            f_.glDrawArraysInstanced(gl::GL_TRIANGLE_STRIP, 0, 4, (gl::GLsizei)(text_.size() / kTextFloats));
+        }
         f_.glDisable(gl::GL_BLEND);
         {
             const gl::GLenum att[] = {gl::GL_DEPTH_STENCIL_ATTACHMENT};
@@ -755,7 +1032,7 @@ private:
         f_.glBindVertexArray(vaQuad_);
         f_.glDrawArrays(gl::GL_TRIANGLE_STRIP, 0, 4);
         // the picture with its glow
-        f_.glBindFramebuffer(gl::GL_FRAMEBUFFER, fbD_);
+        f_.glBindFramebuffer(gl::GL_FRAMEBUFFER, fbD_[cur_]);
         f_.glViewport(0, 0, W, H);
         f_.glUseProgram(pFinal_);
         f_.glActiveTexture(gl::GL_TEXTURE0);
@@ -768,18 +1045,26 @@ private:
         f_.glActiveTexture(gl::GL_TEXTURE0);
         f_.glBindVertexArray(0);
         const double t1 = clk();
-        // read back the rows and columns that changed (row y of the target is row y of the picture)
-        if (!readRect.empty())
+        // read back what changed (row y of the target is row y of the picture)
+        f_.glPixelStorei(gl::GL_PACK_ALIGNMENT, 4);
+        if (all)
         {
-            f_.glPixelStorei(gl::GL_PACK_ALIGNMENT, 4);
-            f_.glPixelStorei(gl::GL_PACK_ROW_LENGTH, W);
-            f_.glReadPixels(readRect.x0, readRect.y0, readRect.x1 - readRect.x0, readRect.y1 - readRect.y0, gl::GL_RGBA, gl::GL_UNSIGNED_BYTE,
-                            &pic[(size_t)readRect.y0 * W + readRect.x0]);
-            f_.glPixelStorei(gl::GL_PACK_ROW_LENGTH, 0);
+            f_.glReadPixels(0, 0, W, H, gl::GL_RGBA, gl::GL_UNSIGNED_BYTE, pic.data());
+            std::fill(dirtyTiles.begin(), dirtyTiles.end(), 1);
+            dirty = Rect{0, 0, W, H};
+            readPx = (long)W * H;
         }
+        else if (tiles) readChanged();
+        else
+        {
+            f_.glReadPixels(0, 0, W, H, gl::GL_RGBA, gl::GL_UNSIGNED_BYTE, pic.data());
+            std::fill(dirtyTiles.begin(), dirtyTiles.end(), 1);
+            dirty = Rect{0, 0, W, H};
+            readPx = (long)W * H;
+        }
+        cur_ ^= 1;
         f_.glBindFramebuffer(gl::GL_FRAMEBUFFER, 0);
         glError = f_.glGetError();
-        dirty = readRect;
         tSubmit = t1 - t0;
         tRead = clk() - t1;
     }
@@ -792,7 +1077,11 @@ class GpuRaster
 public:
     int W = 0, H = 0;
     std::vector<uint32_t> pic;
+    static constexpr int kTile = 8;
+    int TW = 0, TH = 0;
+    std::vector<uint8_t> dirtyTiles;
     Rect dirty;
+    long readPx = 0;
     std::string renderer;
     double tBuild = 0, tSubmit = 0, tRead = 0; int segs = 0;
     unsigned glError = 0;
