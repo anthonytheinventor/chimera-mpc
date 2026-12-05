@@ -288,8 +288,8 @@ const BODY_NAMES: [&str; 3] = ["male", "female", "child"];
 
 /// The articulators the vowel pad sets, in the order `cm_vowel_posture` returns them.
 const PAD_KEYS: [ArticKey; 9] = [ArticKey::TbX, ArticKey::TbY, ArticKey::Jaw, ArticKey::LipAp, ArticKey::LipProt, ArticKey::LipWidth, ArticKey::Root, ArticKey::Larynx, ArticKey::TtCurl];
-/// The vowels the pad leaves out (Mandarin-only, as CHIMERA's own pad).
-const NOT_ON_THE_MAP: [&str; 4] = ["ɿ", "ʅ", "u̠", "ʊ̠"];
+/// The vowels the pad leaves out (Mandarin and Finnish only, as CHIMERA's own pad).
+const NOT_ON_THE_MAP: [&str; 7] = ["ɿ", "ʅ", "u̠", "ʊ̠", "æ̞", "u̝", "ɑ̠"];
 
 #[derive(Clone, Copy)]
 struct PadVowel {

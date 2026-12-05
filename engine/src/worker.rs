@@ -238,15 +238,17 @@ impl LineSpans {
 }
 
 /// A line's gestures for a body, as CHIMERA's plugin plans Speak lines.
-fn plan_line(phrases: &[Phrase], body: BodyMix, rate: f64) -> Vec<Gesture> {
-    plan_line_spans(phrases, body, rate).0
+fn plan_line(phrases: &[Phrase], body: BodyMix, rate: f64, english: bool) -> Vec<Gesture> {
+    plan_line_spans(phrases, body, rate, english).0
 }
 
 /// A line's gestures and its words' and sounds' times (CHIMERA's words.ts wordSpans: a word runs
 /// from its first segment's start to its last's end; without written words it shows as its IPA).
-fn plan_line_spans(phrases: &[Phrase], body: BodyMix, rate: f64) -> (Vec<Gesture>, LineSpans) {
+/// `english` turns on CHIMERA's English speech timing (aspiration and stress), as its plugin does
+/// for spoken lines.
+fn plan_line_spans(phrases: &[Phrase], body: BodyMix, rate: f64, english: bool) -> (Vec<Gesture>, LineSpans) {
     let input: Vec<PhraseInput> = phrases.iter().map(|p| PhraseInput { segments: p.segments.clone(), intonation: Some(p.intonation), pause: Some(p.pause) }).collect();
-    let plan = plan_phrases(&input, &PlanOptions { body, t0: 0.0, rate: Some(rate), f0: Some(default_f0(body)), ..Default::default() });
+    let plan = plan_phrases(&input, &PlanOptions { body, t0: 0.0, rate: Some(rate), f0: Some(default_f0(body)), english_speech: english, ..Default::default() });
     let mut spans = LineSpans { words: Vec::new(), sounds: plan.segments.iter().map(|s| (s.t0, s.t1, s.ipa.clone())).collect() };
     let mut j = 0;
     for p in phrases {
@@ -272,7 +274,7 @@ fn plan_line_spans(phrases: &[Phrase], body: BodyMix, rate: f64) -> (Vec<Gesture
 
 /// One consonant between two vowels, in flat intonation, as CHIMERA's chart says it.
 fn plan_pad(ipa: &str, body: BodyMix, rate: f64) -> Vec<Gesture> {
-    plan_line(&[Phrase { segments: tokenize_ipa(ipa), intonation: Intonation::Flat, pause: 0.25, words: Vec::new() }], body, rate)
+    plan_line(&[Phrase { segments: tokenize_ipa(ipa), intonation: Intonation::Flat, pause: 0.25, words: Vec::new() }], body, rate, false)
 }
 
 /// The bank's texts of one target, as the planners take them: lyrics one string a slot, speech a
@@ -353,7 +355,7 @@ fn plan_speech(slots: &[Vec<String>], g2p: &EnglishG2P, rate: f64, ipa: bool, qu
             // the lines with something to say, and their texts (kept in step for the screen)
             let (phrases, texts): (Vec<Vec<Phrase>>, Vec<String>) =
                 lines.iter().map(|l| (if ipa { ipa_phrases(l) } else { g2p.to_phrases(l) }, l.clone())).filter(|(p, _)| !p.is_empty()).unzip();
-            let per_body = |b: usize| phrases.iter().map(|p| plan_line_spans(p, BODIES[b], rate)).unzip::<_, _, Vec<_>, Vec<_>>();
+            let per_body = |b: usize| phrases.iter().map(|p| plan_line_spans(p, BODIES[b], rate, true)).unzip::<_, _, Vec<_>, Vec<_>>();
             let ((g0, s0), (g1, s1), (g2, s2)) = (per_body(0), per_body(1), per_body(2));
             Some((([g0, g1, g2], [s0, s1, s2]), texts))
         })
