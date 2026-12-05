@@ -19,6 +19,7 @@
 //!   below C3 hit drum sounds (General MIDI's map), notes from C3 up hum two octaves down.
 
 mod close_mic;
+mod limiter;
 pub mod face;
 pub mod head;
 pub mod live;
@@ -139,6 +140,10 @@ const PRESSURE_DEPTH: f64 = 0.75;
 const BREATH_MAX: f64 = 22.0;
 const SLIDE_DEPTH: f64 = 1.0;
 const EXPR_GLIDE: f64 = 0.012;
+/// Pad pressure reaches the breath over this time constant (s). The MPC's pads send pressure in big
+/// jumps (0 to 127 in one message); taken at EXPR_GLIDE, such a jump on a held note blew the folds open
+/// in one oversized pulse, and the output limiter turned it into a crackle.
+const PRESS_GLIDE: f64 = 0.12;
 /// Most keys held at once that legato falls back through.
 const MAX_KEYS: usize = 16;
 /// Lyrics and speech slots.
@@ -495,11 +500,15 @@ pub struct ChimeraMpc {
     last_on: Option<u8>,
     /// the breath and brightness sent to the voice, gliding to where the expression puts them
     expr_now: (f64, f64),
+    /// the pad pressure the breath follows, glided toward the pressure at PRESS_GLIDE
+    press_sm: f64,
     /// the MPE switch as the bend last saw it
     mpe_seen: f32,
     transport: Transport,
     following: bool,
     close_mic: CloseMic,
+    /// the output limiter, with lookahead (the voice runs limiter::HEADROOM lower)
+    limiter: limiter::Limiter,
     /// the screen's face: its smoothed output level and the frames last picked
     face: face::FaceState,
     incisor: (f64, f64),
@@ -525,6 +534,8 @@ impl ChimeraMpc {
         engine.install_voice(&mut male, BODIES[0]);
         drop(male);
         let base_gain = engine.voice().output_gain;
+        // the playing voice runs limiter::HEADROOM lower: the plugin's own limiter makes it up
+        engine.voice_mut().output_gain = base_gain * limiter::HEADROOM;
         let hub = Hub::new();
         let worker = worker::start(hub.clone(), fs, content, texts.clone());
         let mut e = ChimeraMpc {
@@ -595,10 +606,12 @@ impl ChimeraMpc {
             expr_channel: 0,
             last_on: None,
             expr_now: (f64::NAN, f64::NAN),
+            press_sm: 0.0,
             mpe_seen: f32::NAN,
             transport: Transport::default(),
             following: false,
             close_mic: CloseMic::new(fs),
+            limiter: limiter::Limiter::new(fs),
             face: face::FaceState::new(),
             incisor: male_incisor(),
             texts,
@@ -639,7 +652,7 @@ impl ChimeraMpc {
         // the mode's tone (a voice is built with Sing's)
         set_tone(self.engine.voice_mut(), self.fs, self.mode == MODE_BEATBOX);
         self.base_gain = self.engine.voice().output_gain;
-        self.engine.voice_mut().output_gain = self.base_gain * self.gain_now;
+        self.engine.voice_mut().output_gain = self.base_gain * self.gain_now * limiter::HEADROOM;
         // what is sounding carries on in the new voice (a Blend arrives whenever the worker has
         // built it, in the middle of a held note): the old score's gestures move onto the new
         // clock, so a held Sing note, a hum, a line being said and its tags (a key's release)
@@ -948,7 +961,7 @@ impl ChimeraMpc {
         if (target - self.gain_now).abs() < 1e-4 * target {
             self.gain_now = target;
         }
-        self.engine.voice_mut().output_gain = self.base_gain * self.gain_now;
+        self.engine.voice_mut().output_gain = self.base_gain * self.gain_now * limiter::HEADROOM;
     }
 
     /// The screen lights BEATBOX square `i` (0..16).
@@ -1338,7 +1351,7 @@ impl ChimeraMpc {
     /// Breath dial, its slide (MPE) on the Bright dial.
     fn expression(&self) -> (f64, f64) {
         let ch = self.expr_channel as usize;
-        let press = self.pressure[ch].max(self.expr_note.map_or(0.0, |n| self.key_pressure[n as usize])) as f64;
+        let press = self.press_sm;
         // Play: the sounding key's velocity, as Sing's notes take it (Breathe alone: the dial)
         let vel = if self.mode == MODE_PLAY && self.n_keys > 0 { breath_for_velocity(self.key_velocity[self.keys[self.n_keys - 1] as usize]) } else { 1.0 };
         let breath = (self.params[p::BREATH] as f64 * vel * (1.0 + PRESSURE_DEPTH * press)).min(BREATH_MAX);
@@ -1348,6 +1361,14 @@ impl ChimeraMpc {
 
     /// Glide the breath and brightness toward the expression over this many samples.
     fn glide_expression(&mut self, samples: usize) {
+        // the pad pressure, glided (see PRESS_GLIDE)
+        let ch = self.expr_channel as usize;
+        let press = self.pressure[ch].max(self.expr_note.map_or(0.0, |n| self.key_pressure[n as usize])) as f64;
+        if (press - self.press_sm).abs() < 1e-4 {
+            self.press_sm = press;
+        } else {
+            self.press_sm += (press - self.press_sm) * (1.0 - exp(-(samples as f64) / (self.fs * PRESS_GLIDE)));
+        }
         let (b, r) = self.expression();
         let (nb, nr) = if self.expr_now.0.is_nan() {
             (b, r)
@@ -1595,6 +1616,13 @@ impl ChimeraMpc {
         self.glide_expression(out.len());
         self.follow_gain(out.len());
         self.engine.render(out);
+        // (a non-finite sample would stay in the limiter's lookahead: it never gets there)
+        for x in out.iter_mut() {
+            if !x.is_finite() {
+                *x = 0.0;
+            }
+        }
+        self.limiter.process(out);
         self.show_beat_hits();
         if self.mode == MODE_BEATBOX && self.params[p::MIC] >= 0.5 {
             // a non-finite sample would stay in the close mic's filter and compressor state for
