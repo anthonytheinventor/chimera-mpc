@@ -936,6 +936,15 @@ private:
     uint64_t planeSerial_ = 0;
     int planeShows_ = 0, planeHides_ = 0, planeTrims_ = 0, planeFails_ = 0;
     int planeShowFails_ = 0;        // showings the display refused in a row (3: GPU Face gives up)
+    // Sharing the layer with another plugin that draws on one the same way (French 36): the hardware
+    // says whose picture the plane shows, not planeW_. A plane taken by another plugin is waited for
+    // (kBusyTries x 0.25 s) before giving up; a picture of ours another plugin replaced is shown
+    // again, at most kRetakes times in kRetakeWindow s (then something keeps the plane: give up)
+    static constexpr int kBusyTries = 8, kRetakes = 3;
+    static constexpr double kRetakeWindow = 5.0;
+    bool planeBusy_ = false;
+    int planeBusyTries_ = 0, planeRetakes_ = 0;
+    double planeRetryAt_ = 0, planeCheckAt_ = 0, planeRetakeFrom_ = 0;
     bool found_ = false;
     int cx_ = 0, cy_ = 0, cw_ = 0, ch_ = 0, phase_ = 0;
     uint64_t serial_ = 0;
@@ -967,6 +976,7 @@ private:
         fd_ = -1; found_ = false;
         planeTried_ = planeOn_ = srcTried_ = false;   // all found again with the display
         planeShowFails_ = 0;
+        planeBusy_ = false; planeBusyTries_ = 0; planeRetryAt_ = 0; planeRetakes_ = 0;
     }
     // GPU Face can't show the head here (no hardware layer, or the display won't show it): the
     // display is let go and the plugin turns GPU Face off, so the film strips come back just as if
@@ -1022,6 +1032,7 @@ private:
             PlaneRes* pr = drm_.getPlaneRes(fd);
             if (!pr) { logf("layer: fd %d: no plane list", fd); continue; }
             uint32_t best = 0; int bestRank = -1;
+            planeBusy_ = false;
             for (uint32_t i = 0; i < pr->count_planes; ++i)
             {
                 ModePlane* pl = drm_.getPlane(fd, pr->planes[i]);
@@ -1048,6 +1059,10 @@ private:
                     const int rank = 1;
                     if (rank > bestRank) { bestRank = rank; best = pl->plane_id; }
                 }
+                // one that would do but shows a picture: maybe another plugin's, whose page just
+                // went (it hides it within a moment)
+                else if (type == 0 && argb && pl->fb_id && (pl->possible_crtcs & (1u << crtcIndex_)))
+                    planeBusy_ = true;
                 drm_.freePlane(pl);
             }
             drm_.freePlaneRes(pr);
@@ -1097,10 +1112,23 @@ private:
     }
 
     // shows the layer over the canvas, cut at canvas x `w` (the Q-Link panel), or hides it (0)
+    // whether the plane shows our picture (the hardware's word; if it can't be read, as if it did)
+    bool planeShowsOurs()
+    {
+        ModePlane* pl = drm_.getPlane(planeFd_, planeId_);
+        if (!pl) return true;
+        const bool ours = pl->fb_id == planeFb_;
+        drm_.freePlane(pl);
+        return ours;
+    }
+
     void planeSet(int w)
     {
         if (planeFd_ < 0 || w == planeW_) return;
         int r;
+        // hidden only if it is still ours: another plugin's page may have the plane by now, and a
+        // late hide would blank its picture
+        if (w <= 0 && !planeShowsOurs()) { planeW_ = 0; ++planeHides_; return; }
         if (w <= 0) r = drm_.setPlane(planeFd_, planeId_, crtc_, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
         else if (planeS_.turn)
             // canvas x < w is buffer rows cw-w .. cw-1, on screen rows lw-cx-w .. lw-cx-1
@@ -1199,7 +1227,7 @@ private:
     {
         if (planeFd_ >= 0)
         {
-            drm_.setPlane(planeFd_, planeId_, crtc_, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+            if (planeShowsOurs()) drm_.setPlane(planeFd_, planeId_, crtc_, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
             if (planeS_.base) munmap(planeS_.base, planeLen_);
             if (planeFb_) drm_.rmFB(planeFd_, planeFb_);
             if (planeHandle_) { DestroyDumb dd{planeHandle_}; ioctl(planeFd_, LF_IOCTL_DESTROY_DUMB, &dd); }
@@ -1569,7 +1597,14 @@ private:
                 continue;
             }
             const bool due = t >= nextFrame;
-            if (!planeTried_) { planeTried_ = true; planeOn_ = planeSetup(m->s); }
+            if (!planeTried_)
+            {
+                if (t < planeRetryAt_) continue;
+                planeOn_ = planeSetup(m->s);
+                if (!planeOn_ && planeBusy_ && ++planeBusyTries_ < kBusyTries) { planeRetryAt_ = t + 0.25; continue; }
+                if (!planeOn_ && planeBusy_) logf("layer: the overlay plane stayed in use");
+                planeTried_ = true;
+            }
             if (!planeOn_) { giveUp("no hardware layer"); continue; }
             if (planeShowFails_ >= 3) { giveUp("the display refuses to show the layer"); continue; }
             {
@@ -1587,6 +1622,19 @@ private:
                 if (show && look) planeUpdateMask(*m);
                 if (show && !planeMaskDirty_.empty() && planeSerial_ == serial_) planeBlit();
                 const int want = !show ? 0 : clipped > ch_ / 2 ? std::max(0, std::min(cw_, kQlinkX - cx_)) : cw_;
+                // shown, but another plugin's picture took the plane (its show crossed with our page
+                // coming up): ours again (not a refusal, so it doesn't count toward giving up)
+                if (planeW_ > 0 && t >= planeCheckAt_)
+                {
+                    planeCheckAt_ = t + 0.2;
+                    if (!planeShowsOurs())
+                    {
+                        if (t - planeRetakeFrom_ > kRetakeWindow) { planeRetakeFrom_ = t; planeRetakes_ = 0; }
+                        if (++planeRetakes_ > kRetakes) { giveUp("something else keeps showing on the hardware layer"); continue; }
+                        logf("layer: plane %u showed another picture: shown again", planeId_);
+                        planeW_ = 0;
+                    }
+                }
                 if (show)
                 {
                     if (due) { nextFrame = t + 1.0 / kFps; drawFrame(false); }
