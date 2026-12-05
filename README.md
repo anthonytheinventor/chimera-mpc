@@ -376,12 +376,12 @@ desktop's on average (with one small shelf at the top), for about twice the inst
 <br>
 
 CHIMERA MPC builds on Windows with the [MPC Plugin SDK](https://github.com/inmusic-software/mpc-plugin-builder-sdk),
-against CHIMERA's engine with the changes for the MPC: the `mpc-opt` branch of [anthonytheinventor/chimera-vocal-synth](https://github.com/anthonytheinventor/chimera-vocal-synth/tree/mpc-opt),
+against CHIMERA's engine with the changes for the MPC: the `mpc-opt-upstream` branch of [anthonytheinventor/chimera-vocal-synth](https://github.com/anthonytheinventor/chimera-vocal-synth/tree/mpc-opt-upstream),
 a fork of CHIMERA. Put this project in the SDK's `plugins/` folder and the fork beside the SDK folder, so
 the engine finds it at `../../../chimera-vocal-synth`:
 
 ```
-git clone -b mpc-opt https://github.com/anthonytheinventor/chimera-vocal-synth.git
+git clone -b mpc-opt-upstream https://github.com/anthonytheinventor/chimera-vocal-synth.git
 git clone https://github.com/anthonytheinventor/chimera-mpc.git "mpc-plugin-builder-sdk/plugins/CHIMERA MPC"
 ```
 
