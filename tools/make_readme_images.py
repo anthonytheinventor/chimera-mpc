@@ -9,9 +9,19 @@ so the pictures match the plugin. Nothing in skins/ is written.
 
 Reads   build/params.json, build/face.json   (as make_skin.py does)
 Writes  docs/images/banner.png      the head and the wordmark
-        docs/images/hero.gif        the SING page singing lyrics line 1, 20 pictures a second
+        docs/images/hero.gif        the SING page singing lyrics line 1, 20 pictures a second (10 with --gpu)
         docs/images/face.png        the head's moving layers, named
         docs/images/<page>.png      every page as a still (sing, play, vowel, speak, sounds, beatbox, kit, notes, words, body)
+        docs/images/sing-strips.png with --gpu: sing.png's moment with GPU Face off (the film strips)
+
+With --gpu <folder> (made by tools/live_face/readme_frames.sh) the pages that show the head, and the
+hero, show GPU Face's 3D head instead of the film strips: the skin's page with GPU Face and 3D on,
+and over its canvas the frame GPU Face's own GPU code drew, blended as the MPC's display blends
+GPU Face's layer (a screenshot on the MPC cannot show it: the head is on a layer of its own). The
+stills hold one turn, which the BODY page's Turn knob shows; the hero turns gently as it sings and is
+back where it started when it loops. --gpu needs the engine program (the page's own texts and lit
+square come from its look at the same moment). face.png and banner.png stay the film-strip head,
+GPU Face's off state.
 
 The moving pictures are the engine's own: a small program (its source is at the end of this file)
 is built against engine/ in the temp folder, sings, speaks and plays a beat, and reads the face's
@@ -44,6 +54,56 @@ LOOK_MS = 50                         # the plugin's screen looks at the engine a
 SING_NOTES = [57, 59, 60, 62, 64, 62, 60, 59, 57, 55]
 SING_SYLLABLES = ["Hel", "lo", "there,", "I", "am", "a", "voice", "made", "of", "air."]
 SING_JOINED = {0}                    # syllables joined to the next one (no space after)
+
+# --gpu: the frame each page's still shows (readme_frames.sh's scenes), picked by eye: "am" sung,
+# "Hello" spoken, a beat's hit, the held "ah"
+GPU_STILLS = {"sing": "hero_047", "play": "play_020", "speak": "speak_010", "beatbox": "beat_025",
+              "notes": "notes_016", "body": "body_012"}
+GPU_HERO_STEP = 2                    # --gpu: the hero keeps every 2nd frame (10 a second), see hero()
+
+
+class Gpu:
+    """GPU Face's frames from tools/live_face/readme_frames.sh, put into a page's canvas"""
+
+    def __init__(self, folder):
+        self.folder = folder
+        with open(os.path.join(folder, "notes.json"), encoding="utf-8") as f:
+            notes = json.load(f)
+        self.notes = notes["hero_notes"]        # the shot count at each note-on: its first frame is the next
+        self.turn = notes["still_turn"]         # degrees, the stills' view
+        self.hero = sorted(n[:-4] for n in os.listdir(os.path.join(folder, "wave"))
+                           if n.startswith("hero_") and n.endswith(".ppm") and not n.endswith("_end.ppm"))
+
+    def frame(self, view, name):
+        return Image.open(os.path.join(self.folder, view, name + ".ppm")).convert("RGB")
+
+    @staticmethod
+    def look(name):
+        """the engine program's look (its row) at the moment of a frame: both play the same script
+        and look every 50 ms, and frames count from 1"""
+        return int(name.split("_")[1]) - 1
+
+    def over(self, over):
+        """a page's values with GPU Face and 3D on and Turn (-180 to 180 degrees) at the stills' turn"""
+        return dict(over or {}, **{"GPU Face": 1.0, "3D": 1.0, "Turn": (self.turn + 180) / 360.0})
+
+    def texts(self, texts):
+        """a page's texts with Turn's readout (the previewer knows only the default's)"""
+        return dict(texts or {}, Turn="%d" % self.turn)
+
+    @staticmethod
+    def paste(page, frame):
+        """the frame over the page's canvas as the MPC shows GPU Face's layer (src/live_face.h
+        planeBlit): each pixel as opaque as its brightest channel, so what the skin has in front of
+        the canvas (NOW and NEXT, the beat's name, the Learn buttons, the credit) shows where the
+        frame is dark"""
+        x, y, w, h = M.HEAD_BOX
+        assert frame.size == (w, h), frame.size
+        r, g, b = frame.split()
+        clear = ImageChops.invert(ImageChops.lighter(ImageChops.lighter(r, g), b))
+        under = ImageChops.multiply(page.crop((x, y, x + w, y + h)), Image.merge("RGB", (clear, clear, clear)))
+        page.paste(ImageChops.add(frame, under), (x, y))
+        return page
 
 
 # --------------------------------------------------------------------------------------------
@@ -131,12 +191,15 @@ class Skin:
         names = ["Jaw Pos", "Tongue Pos", "Lips Pos", "Lower Lip", "Larynx Pos", "Sound Lvl", "Velum Pos"]
         return {n: row[i] / float(self.frames[n] - 1) for i, n in enumerate(names)}
 
+    gpu = None    # --gpu's Gpu: every page is drawn with GPU Face and 3D on (the head's place a black canvas)
+
     def page(self, name, over=None, texts=None):
         k = [pg["name"] for pg in M.PAGES].index(name)
-        self.pv.over = over or {}
+        self.pv.over = self.gpu.over(over) if self.gpu else (over or {})
         # the Start knobs' labels as the plugin shows them at the start of slot 1 (its engine writes
         # them at run time; params.json has only the number)
-        self.pv.texts = dict({"Start Syl": "1 Hel", "Start Line": "1 Hello."}, **(texts or {}))
+        self.pv.texts = dict({"Start Syl": "1 Hel", "Start Line": "1 Hello."},
+                             **(self.gpu.texts(texts) if self.gpu else (texts or {})))
         return self.pv.draw(self.pv.tabs[k]).convert("RGB")
 
 
@@ -277,16 +340,33 @@ def lit_frame(rows, value, count, want=None):
 
 
 def screens(skin, eng):
+    """every page as a still; with --gpu the pages that show the head get GPU Face's frame in the
+    canvas (the skin drew them with GPU Face and 3D on, so BODY shows its 3D and Turn controls)"""
+    out = screens_pages(skin, eng)
+    if skin.gpu:
+        for name, frame in GPU_STILLS.items():
+            out[name] = skin.gpu.paste(out[name], skin.gpu.frame("still", frame))
+    return out
+
+
+def screens_pages(skin, eng):
     mode = lambda k: skin.choice("Mode", k)   # noqa: E731
     rest = posture_row(skin.face, "rest")
     out = {}
     # Sing mid-note: the loudest look of the hero's run, with its NOW and NEXT
     sing, sung = rest, {"Now": "lo", "Next": "there"}
+    # (--gpu: the look of the still's own frame instead, so the page's texts are that moment's)
+    gpu = skin.gpu
     if eng:
         rows = eng["sing"]["rows"]
-        sing = max(rows, key=lambda r: (r[5], r[0]))
-        sung = now_next(eng["sing"], rows.index(sing)) or sung
+        i = gpu.look(GPU_STILLS["sing"]) if gpu else rows.index(max(rows, key=lambda r: (r[5], r[0])))
+        sing, sung = rows[i], now_next(eng["sing"], i) or sung
     out["sing"] = skin.page("SING", dict(skin.face_over(sing), Mode=mode(0)), sung)
+    if gpu:
+        # the same moment with GPU Face off (the film strips), for README's GPU Face section
+        skin.gpu = None
+        out["sing-strips"] = skin.page("SING", dict(skin.face_over(sing), Mode=mode(0)), sung)
+        skin.gpu = gpu
     # Play with Breathe on: the voice holds its vowel at the knobs' posture
     held = dict(skin.face_over(rest[:5] + [4] + rest[6:]), Mode=mode(1), Breathe=1.0)
     out["play"] = skin.page("PLAY", held)
@@ -294,8 +374,8 @@ def screens(skin, eng):
     speak, said = rest, {"Now": "Hello.", "Next": "Can you hear me?"}
     if eng:
         rows = eng["speak"]["rows"]
-        speak = max(rows, key=lambda r: (r[5], r[0]))
-        said = now_next(eng["speak"], rows.index(speak)) or said
+        i = gpu.look(GPU_STILLS["speak"]) if gpu else rows.index(max(rows, key=lambda r: (r[5], r[0])))
+        speak, said = rows[i], now_next(eng["speak"], i) or said
     out["speak"] = skin.page("SPEAK", dict(skin.face_over(speak), Mode=mode(2)), said)
     out["sounds"] = skin.page("SOUNDS", {"Mode": mode(2)})
     beat = {"Mode": mode(3), "Play Beat": 1.0}
@@ -303,7 +383,10 @@ def screens(skin, eng):
     if eng:
         rows = eng["beat"]["rows"]
         i = lit_frame(rows, 9, 10, 5) or lit_frame(rows, 9, 10)
-        if i is not None:
+        if gpu:
+            i = gpu.look(GPU_STILLS["beatbox"])
+            beat["Step Lit"] = skin.choice("Step Lit", rows[i][9])
+        elif i is not None:
             j = min(i + 1, len(rows) - 1)
             beat.update(skin.face_over(rows[j]))
             beat["Step Lit"] = skin.choice("Step Lit", rows[i][9])
@@ -349,11 +432,34 @@ def lyric_strip(w, h, now):
 
 
 def hero(skin, eng):
-    w = 960
+    gpu = skin.gpu
+    # The 3D head turns, so every line of it moves in every picture and the GIF cannot reuse them as
+    # it does the film strips'. To stay near the strips' size it is as wide as README shows it and
+    # keeps every 2nd frame.
+    w = 860 if gpu else 960
     sh = int(round(M.H * w / float(M.W)))
     strip_h = 52
     frames = []
-    if eng:
+    if gpu:
+        # the 3D head singing (the frames are shots of readme_frames.sh's hero, 50 ms apart), over
+        # the page with the engine program's NOW and NEXT of the same moment
+        mode = {"Mode": skin.choice("Mode", 0)}
+        strips = {}
+        last_end = gpu.notes[-1] + 9          # the last note's frames (0.45 s a note)
+        for name in gpu.hero[::GPU_HERO_STEP]:
+            shot = int(name.split("_")[1])
+            now = max([k for k, n in enumerate(gpu.notes) if n < shot] or [-1])
+            if shot > last_end:
+                now = -1          # the line is over
+            if now not in strips:
+                strips[now] = lyric_strip(w, strip_h, now)
+            page = skin.page("SING", mode, now_next(eng["sing"], gpu.look(name)))
+            page = gpu.paste(page, gpu.frame("wave", name)).resize((w, sh), Image.LANCZOS)
+            f = Image.new("RGB", (w, sh + strip_h), (0, 0, 0))
+            f.paste(page, (0, 0))
+            f.paste(strips[now], (0, sh))
+            frames.append((f, LOOK_MS * GPU_HERO_STEP))
+    elif eng:
         rows, notes = eng["sing"]["rows"], eng["sing"]["notes"]
         strips = {}
         for i, row in enumerate(rows):
@@ -371,28 +477,49 @@ def hero(skin, eng):
         for name, sound in (("rest", 0), ("a", 5), ("i", 4), ("u", 4), ("p", 0)):
             page = skin.page("SING", skin.face_over(posture_row(skin.face, name, sound))).resize((w, sh), Image.LANCZOS)
             frames.append((page, 600))
-    # one palette for every frame, no dithering, so only what moves is stored
-    step = max(1, len(frames) // 12)
-    sheet = Image.new("RGB", (w, frames[0][0].height * len(frames[::step])))
-    for k, (f, _) in enumerate(frames[::step]):
-        sheet.paste(f, (0, k * f.height))
-    pal = sheet.quantize(255, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
-    q = [f.quantize(palette=pal, dither=Image.Dither.NONE) for f, _ in frames]
     path = os.path.join(OUT, "hero.gif")
-    q[0].save(path, save_all=True, append_images=q[1:], duration=[d for _, d in frames], loop=0, optimize=False, disposal=1)
+    save_gif(path, frames)
     return path, len(frames)
+
+
+def save_gif(path, frames):
+    """[(picture, ms)] as a looping GIF: one palette for every frame and no dithering, and a pixel
+    that did not change since the frame before is stored as "see through", so only what moves costs"""
+    w, h = frames[0][0].size
+    step = max(1, len(frames) // 12)
+    sheet = Image.new("RGB", (w, h * len(frames[::step])))
+    for k, (f, _) in enumerate(frames[::step]):
+        sheet.paste(f, (0, k * h))
+    # The octree palette keeps the few amber, green and pink pixels (the readouts, the tongue, the
+    # lips) their colors; median cut gives nearly every place to black and the blue lines and turns
+    # them red or gray. It also keeps fewer near-black shades, which makes the file smaller.
+    clear = 255                              # the palette's last place: "as the frame before"
+    pal = sheet.quantize(clear, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE)
+    q = [f.quantize(palette=pal, dither=Image.Dither.NONE) for f, _ in frames]
+    out = [q[0]]
+    for before, now in zip(q, q[1:]):
+        same = ImageChops.difference(before, now).point(lambda v: 255 if v == 0 else 0, "L")
+        f = now.copy()
+        f.paste(clear, (0, 0), same)
+        out.append(f)
+    out[0].save(path, save_all=True, append_images=out[1:], duration=[d for _, d in frames], loop=0,
+                optimize=False, disposal=1, transparency=clear)
 
 
 def main():
     ap = argparse.ArgumentParser(description="Draws the README's pictures.")
     ap.add_argument("--only", default="banner,face,screens,hero")
     ap.add_argument("--no-engine", action="store_true", help="do not build and run the engine program")
+    ap.add_argument("--gpu", metavar="FOLDER", help="GPU Face's 3D head from tools/live_face/readme_frames.sh")
     args = ap.parse_args()
     only = set(args.only.split(","))
     os.makedirs(OUT, exist_ok=True)
     os.makedirs(WORK, exist_ok=True)
     eng = engine_frames(not args.no_engine) if only & {"screens", "hero"} else None
     skin = Skin()
+    skin.gpu = Gpu(args.gpu) if args.gpu else None
+    if skin.gpu and only & {"screens", "hero"} and not eng:
+        sys.exit("make_readme_images: --gpu needs the engine program (cargo)")
     if "banner" in only:
         banner(skin).save(os.path.join(OUT, "banner.png"), optimize=True)
     if "face" in only:

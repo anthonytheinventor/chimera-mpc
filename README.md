@@ -18,8 +18,8 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/hero.gif" alt="The SING page on the MPC: the vocal tract moving as it sings Hello there, I am a voice made of air" width="860"><br>
-  <sub>The SING page singing lyrics line 1, one note a syllable. The face's frames are the engine's own.</sub>
+  <img src="docs/images/hero.gif" alt="The SING page on the MPC: GPU Face's 3D head turning as it sings Hello there, I am a voice made of air" width="860"><br>
+  <sub>The SING page singing lyrics line 1, one note a syllable, with <a href="#gpu-face">GPU Face</a> drawing the 3D head.</sub>
 </p>
 
 ---
@@ -89,7 +89,7 @@ Each note sings the next syllable of the lyrics, as CHIMERA's Sing mode does.
 ### Play
 
 <p align="center">
-  <img src="docs/images/play.png" alt="PLAY page" width="425">
+  <img src="docs/images/play.png" alt="PLAY page, with GPU Face's 3D head" width="425">
   &nbsp;
   <img src="docs/images/vowel.png" alt="VOWEL page" width="425">
 </p>
@@ -107,7 +107,7 @@ A note sings one held vowel at its pitch. Play legato: the last key held sets th
 ### Speak
 
 <p align="center">
-  <img src="docs/images/speak.png" alt="SPEAK page" width="425">
+  <img src="docs/images/speak.png" alt="SPEAK page, with GPU Face's 3D head" width="425">
   &nbsp;
   <img src="docs/images/sounds.png" alt="SOUNDS page" width="425">
 </p>
@@ -128,7 +128,7 @@ Each note says the next line of the chosen text.
 ### Beatbox
 
 <p align="center">
-  <img src="docs/images/beatbox.png" alt="BEATBOX page" width="425">
+  <img src="docs/images/beatbox.png" alt="BEATBOX page, with GPU Face's 3D head" width="425">
   &nbsp;
   <img src="docs/images/kit.png" alt="KIT page" width="425">
 </p>
@@ -160,7 +160,7 @@ A 16-step pattern of beatbox sounds, every one of them made by the mouth.
 - **Mic FX** is CHIMERA's close-mic sound.
 
 <p align="center">
-  <img src="docs/images/notes.png" alt="NOTES page: each square's hum note and Accent button, with the Hum Bass pattern" width="860">
+  <img src="docs/images/notes.png" alt="NOTES page: each square's hum note and Accent button, with the Hum Bass pattern, and GPU Face's 3D head" width="860">
 </p>
 
 On the NOTES page (press BEATBOX a third time), each square has a hum note and an accent. The squares
@@ -213,11 +213,13 @@ sings) and **Type Slot** (1 to 8), then type on the keyboard.
 
 CHIMERA's look: glowing outlines on black. The controls are on the left, so the MPC's Q-Link window,
 which slides in from the right, never covers them. On the right is the vocal tract, a full head in
-profile.
+profile. Film strips draw it, one for each moving part:
 
 <p align="center">
-  <img src="docs/images/face.png" alt="The head in profile with its moving parts named: lips, tongue, jaw, soft palate, sound and larynx" width="860">
+  <img src="docs/images/face.png" alt="The film-strip head in profile with its moving parts named: lips, tongue, jaw, soft palate, sound and larynx" width="860">
 </p>
+
+The page pictures in this README show the head as [GPU Face](#gpu-face) draws it with 3D on.
 
 - The tongue, jaw, upper and lower lip, larynx and soft palate each move on their own, so turning one
   knob (or dragging the vowel pad) moves just that part. In Sing, Speak and Beatbox they all follow the
@@ -242,9 +244,18 @@ moving with the voice 20 times a second, in place of the film-strip pictures. It
 thread, never the audio thread, and only while CHIMERA MPC's page is on the screen. If the MPC can't
 show it, the switch goes off and the film strips come back. It is off by default.
 
+<p align="center">
+  <img src="docs/images/sing-strips.png" alt="SING page with GPU Face off: the film-strip head in profile" width="425">
+  &nbsp;
+  <img src="docs/images/sing.png" alt="SING page with GPU Face and 3D on: the 3D head turned 50 degrees, with its readouts" width="425"><br>
+  <sub>The same note with GPU Face off, and with GPU Face and 3D on and Turn at 50°.</sub>
+</p>
+
 - **3D** (shown while GPU Face is on) swaps in CHIMERA's 3D head, as its web view draws it.
 - **Turn** (shown while 3D is on) turns the 3D head: 0° is the side view, 90° faces you. A Q-Link
   turns it, and the MPC records it as automation.
+- GPU Face adds readouts beside the head: the formants F1 to F3, the note, and the word or syllable at
+  the mouth. On PLAY it draws Tongue, Jaw, Lips and Soft Palate under the chin.
 - On an MPC One+, the flat head takes about 9% of one core while it draws, the 3D head about 18%.
 - With several CHIMERA MPC instances, each draws its own head on its own page. Up to seven can have
   GPU Face on at once.
@@ -267,7 +278,7 @@ show it, the switch goes off and the film strips come back. It is off by default
 ## Bodies and presets
 
 <p align="center">
-  <img src="docs/images/body.png" alt="BODY page" width="860">
+  <img src="docs/images/body.png" alt="BODY page, with GPU Face and 3D on and Turn at 50 degrees" width="860">
 </p>
 
 **Body** picks the airway: Male, Female, Child or Blend. **Blend** mixes the bodies with **Female** and
@@ -440,7 +451,9 @@ It needs `rustup +nightly component add llvm-tools` and, in WSL, `gcc-arm-linux-
 
 - `tools/make_skin.py` draws the screen (`skins/`, with previews in `build/preview/`).
 - `tools/make_readme_images.py` redraws the pictures in this README with the skin's own drawing code
-  and the engine's own face frames.
+  and the engine's own face frames. With `--gpu <folder>` the pages and the animation show GPU Face's
+  3D head: `tools/live_face/readme_frames.sh <folder>` draws its frames first, with GPU Face's own
+  drawing code on Mesa in WSL.
 - `cargo test --release` in `engine/` runs the engine through its C interface, with WAVs in
   `build/listen/`.
 - `engine/examples/presets.rs` renders each preset singing and holding a vowel, with its loudness.
@@ -464,7 +477,8 @@ It needs `rustup +nightly component add llvm-tools` and, in WSL, `gcc-arm-linux-
 | `engine/tests/api.rs` | The engine through its C interface. |
 | `build_chimera.py` | The build. |
 | `tools/make_skin.py` | Draws the screen (`skins/`, previews in `build/preview/`, including `face_*.png` check postures with the true outlines drawn over the layers) from the build's `build/params.json` and the vocal tract's outlines (`cargo run --release --example dump_face` in `engine/`, written to `build/face.json`). `ui.json` is no longer used once `skins/` exists. |
-| `tools/make_readme_images.py` | Draws `docs/images/`. |
+| `tools/make_readme_images.py` | Draws `docs/images/`. With `--gpu <folder>`, puts GPU Face's 3D head on the pages and the animation. |
+| `tools/live_face/readme_frames.sh` | Draws GPU Face's 3D head for `make_readme_images.py --gpu`: plays this README's script through the engine (`engine/examples/rich_lists.rs`) and draws every frame with GPU Face's own drawing code (`tools/live_face/rich_render.cpp`, `src/live_gpu.h`). |
 | `tools/make_manual.py` | Builds the user manual, `manual/CHIMERA-MPC-Manual.pdf`, from the text in `manual/` (needs Chrome or Edge to print it). |
 | `Content/lyrics.txt` | The eight lyrics lines. |
 | `Content/speech.txt` | The eight blocks of spoken lines. |

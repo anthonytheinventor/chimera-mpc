@@ -5,6 +5,13 @@
 //! Prints the drawing's build time and how often a frame changed.
 //!
 //!   cargo run --release --example rich_lists
+//!
+//! RICH_3D=<degrees> draws the 3D head at that turn (sweep: -40 to 120 every 6 s; wave: 45 +- 20,
+//! once there and back from each scene's start in the README hero's length, so the hero's loop has no
+//! jump). RICH_SCRIPT=readme plays what README's pictures show instead (tools/make_readme_images.py
+//! --gpu): lyrics line 1 sung on the hero's tune ("hero", with the frame count at each note's start printed
+//! as JSON), speech 1 ("speak"), the default beat ("beat"), a held "ah" in Play ("play", and "body" under
+//! the BODY page's readouts) and the beat again under the NOTES page's ("notes").
 use chimera_mpc_engine::*;
 use std::ffi::CString;
 use std::io::Write;
@@ -12,6 +19,9 @@ use std::io::Write;
 const FS: f64 = 44100.0;
 const W: f64 = 584.0;
 const H: f64 = 540.0;
+/// One RICH_3D=wave, seconds: as long as README's hero (readme(): 0.3 s, ten notes of 0.45 s, 0.75 s),
+/// so the head is back where it started when the picture loops
+const WAVE_S: f64 = 5.55;
 
 struct Rig {
     h: *mut ChimeraMpc,
@@ -27,6 +37,8 @@ struct Rig {
     worst_ms: f64,
     scene: String,
     shot: usize,
+    /// when the scene started (RICH_3D=wave turns the head from here)
+    scene_t0: f64,
     /// the last list's commands as hashes (to tell what changed, with RICH_DEBUG set)
     last: Vec<(u64, u8, (u8, u8, u8), u32)>,
 }
@@ -100,9 +112,14 @@ impl Rig {
             cm_set_params(self.h, self.params.as_ptr(), p::COUNT as i32);
             cm_render(self.h, buf.as_mut_ptr(), 128);
             cm_face(self.h, face.as_mut_ptr());
-            // RICH_3D=<degrees>: the 3D head at that turn; RICH_3D=sweep turns it from -40 to 120 every 6 s
+            // RICH_3D=<degrees>: the 3D head at that turn; sweep turns it from -40 to 120 every 6 s;
+            // wave turns it 45 +- 20, timed from the scene's start
             if let Ok(v) = std::env::var("RICH_3D") {
-                let turn = if v == "sweep" { -40.0 + 160.0 * ((self.t % 6.0) / 6.0) as f32 } else { v.parse().unwrap_or(35.0) };
+                let turn = match v.as_str() {
+                    "sweep" => -40.0 + 160.0 * ((self.t % 6.0) / 6.0) as f32,
+                    "wave" => 45.0 + 20.0 * (std::f64::consts::TAU * (self.t - self.scene_t0) / WAVE_S).sin() as f32,
+                    _ => v.parse().unwrap_or(35.0),
+                };
                 live::cm_live_set_view(self.snap as *const LiveSnapHandle, 1, turn);
             }
             cm_live_publish(self.h, self.snap);
@@ -151,6 +168,7 @@ impl Rig {
     fn scene(&mut self, name: &str, page: i32) {
         self.scene = name.to_string();
         self.shot = 0;
+        self.scene_t0 = self.t;
         cm_live_set_page(self.live, page);
     }
 }
@@ -183,6 +201,7 @@ fn main() {
         worst_ms: 0.0,
         scene: String::new(),
         shot: 0,
+        scene_t0: 0.0,
         last: Vec::new(),
     };
     r.static_list();
@@ -197,6 +216,74 @@ fn main() {
     }
     std::thread::sleep(std::time::Duration::from_millis(1500));
 
+    if std::env::var("RICH_SCRIPT").as_deref() == Ok("readme") {
+        readme(&mut r);
+    } else {
+        tour(&mut r);
+    }
+
+    println!(
+        "{} frames, {} changed; build {:.2} ms a frame on average, {:.2} ms at worst (this computer)",
+        r.frames,
+        r.changed,
+        r.build_ms / r.frames.max(1) as f64,
+        r.worst_ms
+    );
+    cm_live_free(live);
+    cm_free(h);
+    cm_live_snap_free(snap);
+}
+
+/// What README's pictures show (make_readme_images.py's engine program plays the same): lyrics line
+/// 1 on the hero's tune, speech 1, the default beat, a held "ah" (on PLAY's and BODY's readouts), the
+/// beat on NOTES'. Prints the hero's frame count at each note's start (the note's first frame is the next).
+fn readme(r: &mut Rig) {
+    let h = r.h;
+    r.run(0.5);
+    r.params[p::MODE] = 0.0;
+    r.scene("hero", 1);
+    r.run(0.3);
+    let mut notes = Vec::new();
+    for note in [57, 59, 60, 62, 64, 62, 60, 59, 57, 55] {
+        notes.push(r.shot);
+        cm_note_on(h, note, 100);
+        r.run(0.4);
+        cm_note_off(h, note);
+        r.run(0.05);
+    }
+    r.run(0.75);
+    println!("{{\"hero_notes\": {notes:?}}}");
+    r.params[p::MODE] = 2.0;
+    r.scene("speak", 3);
+    r.run(0.003); // one block, so the engine is in Speak before the first note
+    for off in [1.3, 2.0] {
+        cm_note_on(h, 60, 100);
+        r.run(0.1);
+        cm_note_off(h, 60);
+        r.run(off);
+    }
+    r.params[p::MODE] = 3.0;
+    r.params[p::PLAY_BEAT] = 1.0;
+    r.scene("beat", 4);
+    r.run(3.0);
+    r.params[p::PLAY_BEAT] = 0.0;
+    r.params[p::MODE] = 1.0;
+    r.params[p::BREATHE] = 1.0;
+    r.scene("play", 2);
+    r.run(1.5);
+    // the same held "ah" under the BODY page's readouts, then the beat under the NOTES page's
+    r.scene("body", 6);
+    r.run(0.6);
+    r.params[p::BREATHE] = 0.0;
+    r.params[p::MODE] = 3.0;
+    r.params[p::PLAY_BEAT] = 1.0;
+    r.scene("notes", 5);
+    r.run(1.5);
+}
+
+/// GPU Face's tour: every mode and body (the render tests' default)
+fn tour(r: &mut Rig) {
+    let h = r.h;
     // PLAY: breathe an "ah", then lips shut with the breath on (the cheeks puff)
     r.params[p::MODE] = 1.0;
     r.params[p::BREATHE] = 1.0;
@@ -260,15 +347,4 @@ fn main() {
         cm_note_off(h, note);
         r.run(0.06);
     }
-
-    println!(
-        "{} frames, {} changed; build {:.2} ms a frame on average, {:.2} ms at worst (this computer)",
-        r.frames,
-        r.changed,
-        r.build_ms / r.frames.max(1) as f64,
-        r.worst_ms
-    );
-    cm_live_free(live);
-    cm_free(h);
-    cm_live_snap_free(snap);
 }
