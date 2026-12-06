@@ -981,7 +981,7 @@ private:
     bool showing_ = false;          // the canvas was on screen at the last look (4 ms looks; else 50 ms)
     // Sharing the layer with another plugin that draws on one the same way (French 36): the hardware
     // says whose picture the plane shows, not planeW_. A plane taken by another plugin is waited for
-    // (kBusyTries x 0.25 s) before giving up; a picture of ours another plugin replaced is shown
+    // (kBusyTries x 0.25 s) before a later free plane is taken, or GPU Face gives up; a picture of ours another plugin replaced is shown
     // again, at most kRetakes times in kRetakeWindow s (then something keeps the plane: give up)
     static constexpr int kBusyTries = 8, kRetakes = 3;
     static constexpr double kRetakeWindow = 5.0;
@@ -1075,7 +1075,13 @@ private:
             drm_.setClientCap(fd, 2 /* DRM_CLIENT_CAP_UNIVERSAL_PLANES */, 1);
             PlaneRes* pr = drm_.getPlaneRes(fd);
             if (!pr) { logf("layer: fd %d: no plane list", fd); continue; }
-            uint32_t best = 0; int bestRank = -1;
+            // The first overlay that would do, in the kernel's order, if it is free: every plugin that
+            // chooses this way meets on the same plane, so the hardware's word on whose picture it
+            // shows settles every hand-over. If that one shows a picture (maybe another plugin's,
+            // whose page just went) it is waited for; a later free one is taken only on the last try.
+            uint32_t best = 0, first = 0, laterFree = 0;
+            bool firstBusy = false;
+            const bool lastTry = planeBusyTries_ >= kBusyTries - 1;
             planeBusy_ = false;
             for (uint32_t i = 0; i < pr->count_planes; ++i)
             {
@@ -1097,20 +1103,39 @@ private:
                 logf("layer: fd %d plane %u: %s, crtcs 0x%x, in use by crtc %u fb %u, %u formats%s", fd, pl->plane_id,
                      type == 0 ? "overlay" : type == 1 ? "primary" : type == 2 ? "cursor" : "?", pl->possible_crtcs, pl->crtc_id,
                      pl->fb_id, pl->count_formats, argb ? ", ARGB" : "");
-                // a free overlay plane on MPC's CRTC that blends (ARGB); never MPC's primary or the cursor
-                if (type == 0 && argb && !pl->fb_id && (pl->possible_crtcs & (1u << crtcIndex_)))
+                // an overlay plane on MPC's CRTC that blends (ARGB); never MPC's primary or the cursor
+                const bool fits = type == 0 && argb && (pl->possible_crtcs & (1u << crtcIndex_));
+                if (fits && !first)
                 {
-                    const int rank = 1;
-                    if (rank > bestRank) { bestRank = rank; best = pl->plane_id; }
+                    first = pl->plane_id;
+                    if (!pl->fb_id) best = first;
+                    else firstBusy = true;
                 }
-                // one that would do but shows a picture: maybe another plugin's, whose page just
-                // went (it hides it within a moment)
-                else if (type == 0 && argb && pl->fb_id && (pl->possible_crtcs & (1u << crtcIndex_)))
-                    planeBusy_ = true;
+                else if (fits && !pl->fb_id && !laterFree) laterFree = pl->plane_id;
                 drm_.freePlane(pl);
             }
             drm_.freePlaneRes(pr);
+            if (firstBusy && !lastTry) { logf("layer: fd %d: plane %u is in use: waiting for it", fd, first); planeBusy_ = true; continue; }
+            if (firstBusy && !laterFree) planeBusy_ = true;   // the caller logs that it stayed in use
+            if (firstBusy && laterFree)
+            {
+                logf("layer: fd %d: plane %u stayed in use: taking plane %u", fd, first, laterFree);
+                best = laterFree;
+            }
             if (!best) { logf("layer: fd %d: no free overlay plane with ARGB on crtc %u", fd, crtc_); continue; }
+            // read again just before the proof below, which blanks the plane: a picture another plugin
+            // put there since the list was read is left alone and waited for
+            if (ModePlane* pl = drm_.getPlane(fd, best))
+            {
+                const bool taken = pl->fb_id != 0;
+                drm_.freePlane(pl);
+                if (taken)
+                {
+                    logf("layer: fd %d: plane %u was just taken: waiting for it", fd, best);
+                    planeBusy_ = true;
+                    continue;
+                }
+            }
             // only the display's master may set planes: switching off our own unused plane tells
             if (drm_.setPlane(fd, best, crtc_, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0) != 0)
             {
@@ -1704,10 +1729,12 @@ private:
                 {
                     const void* other = tagSeen_ > 0 ? tags()[tagSeen_].load() : nullptr;
                     const void* me = this;
+                    // hide, then hand over: the new owner never shows before ours is gone, so a
+                    // late hide can't blank its picture
+                    if (other) planeSet(0);
                     if (other && owner().compare_exchange_strong(me, other))
                     {
                         logf("page: instance %d's, handed over", tagSeen_);
-                        planeSet(0);
                         continue;
                     }
                     show = false;

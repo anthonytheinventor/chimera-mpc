@@ -619,6 +619,7 @@ private:
         // which tiles differ from the last picture
         f_.glBindFramebuffer(gl::GL_FRAMEBUFFER, fbT_);
         f_.glViewport(0, 0, TW, TH);
+        startPass();
         f_.glUseProgram(pDiff_);
         f_.glActiveTexture(gl::GL_TEXTURE0);
         f_.glBindTexture(gl::GL_TEXTURE_2D, txD_[cur_]);
@@ -652,6 +653,7 @@ private:
         const int pw = kPackRow * kTile;
         f_.glBindFramebuffer(gl::GL_FRAMEBUFFER, fbP_);
         f_.glViewport(0, 0, pw, PH);
+        startPass();   // only the drawn tiles are read back: the rest needs no old picture either
         f_.glUseProgram(pGather_);
         f_.glUniform2f(uGatherSize_, (float)pw, (float)PH);
         f_.glBindTexture(gl::GL_TEXTURE_2D, txD_[cur_]);
@@ -963,6 +965,13 @@ private:
         else batches.push_back(Batch{over, clip, first, count});
     }
 
+    // Before the first draw of a pass whose old picture nobody reads: a clear. Mali is a tiler, and a
+    // target not cleared in the same pass is loaded back from memory into every tile before drawing.
+    // On Panfrost only a clear skips that load, and only one made before the pass's first draw with
+    // the scissor test off and the color mask full (both always so here); glInvalidateFramebuffer
+    // skips only the write-back. The clear color stays (0, 0, 0, 0), set in render().
+    void startPass() { f_.glClear(gl::GL_COLOR_BUFFER_BIT); }
+
     void drawBatches(const std::vector<Batch>& bs, gl::GLuint va, gl::GLuint vb)
     {
         if (bs.empty()) return;
@@ -1033,6 +1042,7 @@ private:
         // the small picture
         f_.glBindFramebuffer(gl::GL_FRAMEBUFFER, fbS_);
         f_.glViewport(0, 0, QW, QH);
+        startPass();
         f_.glUseProgram(pDown_);
         f_.glActiveTexture(gl::GL_TEXTURE0);
         f_.glBindTexture(gl::GL_TEXTURE_2D, txA_);
@@ -1043,6 +1053,7 @@ private:
         // the picture with its glow
         f_.glBindFramebuffer(gl::GL_FRAMEBUFFER, fbD_[cur_]);
         f_.glViewport(0, 0, W, H);
+        startPass();
         f_.glUseProgram(pFinal_);
         f_.glActiveTexture(gl::GL_TEXTURE0);
         f_.glBindTexture(gl::GL_TEXTURE_2D, txA_);
