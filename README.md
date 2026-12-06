@@ -235,6 +235,20 @@ profile.
   it.
 - The button at the top left is the page's main action (Breathe, Speak, Play Beat).
 
+### GPU Face
+
+**GPU Face**, on the BODY page, draws the head straight onto the MPC's screen with its graphics chip,
+moving with the voice 20 times a second, in place of the film-strip pictures. It draws on its own
+thread, never the audio thread, and only while CHIMERA MPC's page is on the screen. If the MPC can't
+show it, the switch goes off and the film strips come back. It is off by default.
+
+- **3D** (shown while GPU Face is on) swaps in CHIMERA's 3D head, as its web view draws it.
+- **Turn** (shown while 3D is on) turns the 3D head: 0° is the side view, 90° faces you. A Q-Link
+  turns it, and the MPC records it as automation.
+- On an MPC One+, the flat head takes about 9% of one core while it draws, the 3D head about 18%.
+- With several CHIMERA MPC instances, each draws its own head on its own page. Up to seven can have
+  GPU Face on at once.
+
 ### Pages
 
 | Page | Columns | Right side |
@@ -248,7 +262,7 @@ profile.
 | **KIT**<br><sub>press BEATBOX again</sub> | **BEAT** Beat · Tempo · Swing · Mic FX<br>**HUM VOICE** Breath · Pressed · Bright · Glide<br>**TRANSPORT** Follow Host · Play Beat · Gain · Pad 1 Note | the ten pads |
 | **NOTES**<br><sub>press BEATBOX a third time</sub> | each square's Note and an Accent button, laid out as the MPC's pads | the vocal tract, the beat's name and tempo |
 | **WORDS**<br><sub>function key 5</sub> | one row: Type Into · Type Slot · Speech Rate · Start Line | the text being typed, with a full-width keyboard below |
-| **BODY**<br><sub>function key 6</sub> | **BODY** Body · Female · Child · Gain<br>**SETUP** MPE · Restart · Whisper · Breathe | the vocal tract and the credit; the body chips are in the top bar |
+| **BODY**<br><sub>function key 6</sub> | **BODY** Body · Female · Child · Gain<br>**SETUP** MPE · Restart · Whisper · Breathe<br>**SCREEN** GPU Face · 3D · Turn | the vocal tract and the credit; the body chips are in the top bar |
 
 ## Bodies and presets
 
@@ -294,7 +308,7 @@ holds back what it plays and reports no latency.
 
 | What plays | When it sounds |
 |---|---|
-| **Beatbox's beat** (following the MPC) | On its steps. CHIMERA MPC knows the pattern ahead and starts each sound early by as much as it needs. Only the steps in the first 180 ms after you press play come up to 180 ms late. |
+| **Beatbox's beat** (following the MPC) | On its steps. CHIMERA MPC knows the pattern ahead and starts each sound early by as much as it needs. Only in the first 180 ms after you press play can a step come late: as soon as the mouth can make it, or not at all if it would run into the next step. |
 | **Pads, drum keys and the hum** | As soon as the mouth can make them: 100 to 174 ms after the note, depending on the sound. |
 | **Sing** | At once: each note's consonants first, then its vowel. To put sung vowels exactly on the beat, move a recorded part's notes a little earlier. |
 

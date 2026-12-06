@@ -507,6 +507,9 @@ pub struct ChimeraMpc {
     mpe_seen: f32,
     transport: Transport,
     following: bool,
+    /// the steps follow_first played, with their hit times (the tests read them)
+    #[cfg(test)]
+    first_hits: Vec<(i64, f64)>,
     close_mic: CloseMic,
     /// the output limiter, with lookahead (the voice runs limiter::HEADROOM lower)
     limiter: limiter::Limiter,
@@ -611,6 +614,8 @@ impl ChimeraMpc {
             mpe_seen: f32::NAN,
             transport: Transport::default(),
             following: false,
+            #[cfg(test)]
+            first_hits: Vec::new(),
             close_mic: CloseMic::new(fs),
             limiter: limiter::Limiter::new(fs),
             face: face::FaceState::new(),
@@ -1032,14 +1037,13 @@ impl ChimeraMpc {
             Some((beats, bpm)) => {
                 // The beat is followed BEAT_LOOKAHEAD ahead of the host's position with each hit
                 // put that long later again, so it lands on its step with its set-up done ahead.
-                // Starting: the steps of the first BEAT_LOOKAHEAD can't be set up in time; they
-                // land that much late, then the rest on time. The pattern is one bar long, so at a
-                // whole-bar loop the steps followed past the loop's end are the loop start's own.
+                // The pattern is one bar long, so at a whole-bar loop the steps followed past the
+                // loop's end are the loop start's own.
                 let ahead = BEAT_LOOKAHEAD * bpm / 60.0;
                 if !self.following {
                     self.engine.set_beat_playing(false);
                     self.following = true;
-                    self.engine.beat_follow(beats, beats + ahead, bpm, BEAT_LOOKAHEAD);
+                    self.follow_first(beats, beats + ahead, bpm);
                 }
                 let end = beats + samples as f64 / self.fs * bpm / 60.0;
                 self.engine.beat_follow(beats + ahead, end + ahead, bpm, BEAT_LOOKAHEAD);
@@ -1051,6 +1055,51 @@ impl ChimeraMpc {
                 self.engine.set_beat_playing(self.mode == MODE_BEATBOX && self.params[p::PLAY_BEAT] >= 0.5);
             }
             None => {}
+        }
+    }
+
+    /// Starting to follow the host: the steps from `beats` to `end` (its first BEAT_LOOKAHEAD) can't
+    /// all be set up as the rest are. Each lands on its step when its own sound's set-up fits before
+    /// it, else as soon as the mouth can make it; one that would then land at or after the next
+    /// sound's own time is left out, so the steps keep their order and none piles onto the next.
+    /// The steps from `end` on are follow()'s, on time. No allocation.
+    fn follow_first(&mut self, beats: f64, end: f64, bpm: f64) {
+        const SPB: f64 = 4.0; // steps per beat (BeatPlayer::STEPS_PER_BEAT)
+        let len = self.engine.beat().steps().len() as i64;
+        if len == 0 {
+            return;
+        }
+        let swing = self.engine.beat().swing;
+        // where step n falls (beats), with swing on the odd steps, as BeatPlayer::step_beat
+        let step_beat = |n: i64| n as f64 / SPB + if n % 2 == 1 { swing * 0.5 / SPB } else { 0.0 };
+        let (spb, now) = (60.0 / bpm, self.engine.clock());
+        let mut n = ((beats * SPB).floor() - 1.0).max(0.0) as i64;
+        while step_beat(n) < beats - 1e-9 {
+            n += 1;
+        }
+        for _ in 0..64 {
+            let at = step_beat(n);
+            if at >= end - 1e-9 {
+                break;
+            }
+            let steps = self.engine.beat().steps();
+            let cell = steps[(n % len) as usize];
+            // a sound lasts until the next one
+            let mut rests = 0;
+            while rests < len - 1 && steps[((n + 1 + rests) % len) as usize].is_none() {
+                rests += 1;
+            }
+            if let Some(cell) = cell {
+                let on_time = now + (at - beats) * spb;
+                let next = now + (step_beat(n + 1 + rests) - beats) * spb;
+                let hit = on_time.max(now + self.engine.beat_lead(cell.id.as_str()));
+                if hit < next - 1e-9 {
+                    self.engine.beat_hit_at(&cell, hit, (1 + rests) as f64 * spb / SPB, None);
+                    #[cfg(test)]
+                    self.first_hits.push((n, hit));
+                }
+            }
+            n += 1;
         }
     }
 
@@ -2597,8 +2646,9 @@ mod beat_timing {
     use std::ffi::CString;
 
     /// Beatbox following the host's transport (120 bpm from beat 0): every step after the first
-    /// BEAT_LOOKAHEAD lands exactly on its point on the timeline; the steps before it, which can't
-    /// be set up in time, land BEAT_LOOKAHEAD late. Even steps only (the odd ones carry swing).
+    /// BEAT_LOOKAHEAD lands exactly on its point on the timeline (even steps only: the odd ones
+    /// carry swing). The steps before it land on time when their set-up fits, else as soon as the
+    /// mouth can make them, always before the next sound's time, so the beat starts in order.
     #[test]
     fn the_followed_beat_lands_on_its_steps() {
         let fs = 44100.0;
@@ -2632,16 +2682,36 @@ mod beat_timing {
         let ahead_beats = BEAT_LOOKAHEAD * 2.0;
         let mut checked = 0;
         for (&n, &t) in &seen {
+            let at = n as f64 / 4.0;
+            assert!(at >= ahead_beats - 1e-9, "step {n} (beat {at}) was followed, not started");
             if n % 2 == 1 {
                 continue;
             }
-            let at = n as f64 / 4.0;
             let on_time = clock0 + at * 0.5;
-            let want = if at < ahead_beats - 1e-9 { on_time + BEAT_LOOKAHEAD } else { on_time };
-            assert!((t - want).abs() < 1e-6, "step {n} (beat {at}): hit at {t:.6}, wanted {want:.6} (on time {on_time:.6})");
+            assert!((t - on_time).abs() < 1e-6, "step {n} (beat {at}): hit at {t:.6}, wanted {on_time:.6}");
             checked += 1;
         }
         assert!(checked >= 10, "only {checked} even steps followed: {seen:?}");
+        // the start: in order, none early, each before the next step's time and the first
+        // followed hit, each exactly when its set-up allows (or on time)
+        // SAFETY: as above
+        let first = unsafe { (*h).first_hits.clone() };
+        assert!(!first.is_empty(), "nothing played at the start");
+        let first_followed = seen.values().cloned().fold(f64::INFINITY, f64::min);
+        let mut last = f64::NEG_INFINITY;
+        for &(n, t) in &first {
+            let on_time = clock0 + n as f64 / 4.0 * 0.5;
+            let steps = unsafe { (*h).engine.beat().steps() };
+            let id = steps[n as usize % steps.len()].unwrap().id;
+            let lead = unsafe { (*h).engine.beat_lead(id.as_str()) };
+            assert!(t >= on_time - 1e-9 && t > last && t < first_followed, "start step {n}: hit at {t:.6} (on time {on_time:.6}, last {last:.6})");
+            // (the odd steps' on time carries swing)
+            if n % 2 == 0 {
+                let want = on_time.max(clock0 + lead);
+                assert!((t - want).abs() < 1e-6, "start step {n}: hit at {t:.6}, wanted {want:.6}");
+            }
+            last = t;
+        }
         cm_free(h);
     }
 }

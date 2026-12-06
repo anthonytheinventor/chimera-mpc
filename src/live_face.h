@@ -25,7 +25,8 @@
 //     film strips come back, just as if it had been switched off.
 //   * Only the instance that switched GPU Face on last draws.
 // Nothing here runs on the audio thread: process() only calls cm_live_publish (atomic stores).
-// Statistics go to "<plugin folder>/live_face.log" every 5 s while it draws.
+// A build with CHIMERA_LIVE_FACE_LOG defined writes what it finds, and statistics every 5 s while
+// it draws, to "<plugin folder>/live_face.log". Release builds write nothing.
 #pragma once
 #ifndef LF_RASTER_ONLY
 #include "chimera_mpc.h"
@@ -704,9 +705,14 @@ inline void logf(const char* fmt, ...)
     __attribute__((format(printf, 1, 2)))
 #endif
     ;
+#if defined(CHIMERA_LIVE_FACE_LOG)
+constexpr bool kLog = true;
+#else
+constexpr bool kLog = false;
+#endif
 inline void logf(const char* fmt, ...)
 {
-#if LF_LINUX
+#if LF_LINUX && defined(CHIMERA_LIVE_FACE_LOG)
     static std::mutex mu;
     static FILE* f = nullptr;
     std::lock_guard<std::mutex> lock(mu);
@@ -842,6 +848,12 @@ inline bool near(uint32_t px, uint32_t want)
 
 // the instance allowed to draw (the last one whose GPU Face went on)
 inline std::atomic<const void*>& owner() { static std::atomic<const void*> o{nullptr}; return o; }
+// Each instance whose GPU Face is on has a tag, 1 to 7, which the skin shows as one pixel on that
+// instance's own canvas (make_skin.py live_tag, the plugin's "Screen Tag"). The canvas is the same on
+// every instance's page, so the tag says whose page is up: that instance draws, and the one drawing
+// hands over to it.
+constexpr int kTags = 8;
+inline std::atomic<const void*>* tags() { static std::atomic<const void*> t[kTags]; return t; }
 
 // The drawing thread starts the first time GPU Face goes on and then stays (with its GPU context)
 // until the plugin closes: going off only pauses it, so switching GPU Face on and off costs
@@ -852,9 +864,11 @@ public:
     void start(const LiveSnapHandle* snap)
     {
         std::lock_guard<std::mutex> lock(mu_);
-        owner().store(this);
         paused_.store(false);
         failed_.store(false);
+        // a tag for this instance's page; with every tag taken, GPU Face can't draw for it
+        if (tag_.load() == 0 && !claimTag()) { failed_.store(true); logf("GPU Face: %d instances draw already", kTags - 1); return; }
+        owner().store(this);
         if (running_.load() && done_.load())
         {
             // the thread gave up before it could draw at all (see run): a fresh one tries again
@@ -877,24 +891,51 @@ public:
         owner().compare_exchange_strong(me, nullptr);
         paused_.store(true);
         failed_.store(false);   // handled (the switch went off): switching on again tries once more
+        releaseTag();
     }
     // the plugin closing: ends the thread
     void stop()
     {
         std::lock_guard<std::mutex> lock(mu_);
+        releaseTag();
         const void* me = this;
         owner().compare_exchange_strong(me, nullptr);
         if (!running_.load()) return;
         quit_.store(true);
         if (th_.joinable()) th_.join();
         running_.store(false);
+        // handed to us by another instance while we closed: nobody's now (an instance that is on takes over)
+        me = this;
+        owner().compare_exchange_strong(me, nullptr);
     }
     bool on() const { return running_.load() && !paused_.load(); }
+    // no instance draws now (the one that did was switched off or removed): an instance whose
+    // switch is on takes over (start)
+    static bool unowned() { return owner().load() == nullptr; }
     // GPU Face can't show the head on this MPC (see giveUp): the plugin turns its switch off
     bool failed() const { return failed_.load(); }
+    // this instance's tag (see tags()): the plugin's Screen Tag, so its page shows it; 0 while off
+    int tag() const { return tag_.load(); }
     ~Screen() { stop(); }
 
 private:
+    std::atomic<int> tag_{0};
+    bool claimTag()
+    {
+        for (int k = 1; k < kTags; ++k)
+        {
+            const void* none = nullptr;
+            if (tags()[k].compare_exchange_strong(none, this)) { tag_.store(k); return true; }
+        }
+        return false;
+    }
+    void releaseTag()
+    {
+        const int k = tag_.exchange(0);
+        const void* me = this;
+        if (k > 0) tags()[k].compare_exchange_strong(me, nullptr);
+    }
+
     std::mutex mu_;
     std::thread th_;
     std::atomic<bool> running_{false}, quit_{false}, paused_{false}, failed_{false}, done_{false};
@@ -936,6 +977,8 @@ private:
     uint64_t planeSerial_ = 0;
     int planeShows_ = 0, planeHides_ = 0, planeTrims_ = 0, planeFails_ = 0;
     int planeShowFails_ = 0;        // showings the display refused in a row (3: GPU Face gives up)
+    int openFails_ = 0, mapFails_ = 0;   // the display not opened / its buffer not read, in a row
+    bool showing_ = false;          // the canvas was on screen at the last look (4 ms looks; else 50 ms)
     // Sharing the layer with another plugin that draws on one the same way (French 36): the hardware
     // says whose picture the plane shows, not planeW_. A plane taken by another plugin is waited for
     // (kBusyTries x 0.25 s) before giving up; a picture of ours another plugin replaced is shown
@@ -984,6 +1027,7 @@ private:
     void giveUp(const char* why)
     {
         logf("GPU Face: %s: back to the film strips", why);
+        openFails_ = mapFails_ = 0;
         closeDisplay();
         failed_.store(true);
     }
@@ -1477,6 +1521,17 @@ private:
     // The skin's page under the head (make_skin.py marks each page's canvas): its top-left pixel
     // inside the markers, each channel 0 or 16 (bit 0 red, 1 green, 2 blue). Taken once two
     // readings agree; told to the drawing (it places the readouts around the page's own).
+    // The tag of the instance whose page is up (see tags()): the pixel right of the page's, each
+    // channel 0 or 16 (bit 0 red, 1 green, 2 blue). An unclean reading keeps the last.
+    int tagSeen_ = -1;
+    void readTag(const FbMap& m)
+    {
+        if (m.vis.empty() || !m.vis[0]) return;
+        const uint32_t px = *m.s.at(cx_ + 2, cy_) & 0xFFFFFF;
+        auto bit = [&](int sh) { const int c = (int)(px >> sh & 255); return c >= 8 && c <= 24 ? 1 : c <= 6 ? 0 : -1; };
+        const int r = bit(16), g = bit(8), b = bit(0);
+        if (r >= 0 && g >= 0 && b >= 0) tagSeen_ = r | g << 1 | b << 2;
+    }
     int pageSeen_ = -1, pageRead_ = -1;
     void readPage(const FbMap& m)
     {
@@ -1574,10 +1629,21 @@ private:
         {
             // 4 ms while the canvas is on screen; 50 ms while it is not (another page, another
             // instance drawing), so looking for it costs next to nothing
-            usleep(found_ ? 4000 : 50000);
+            usleep(found_ && showing_ ? 4000 : 50000);
+            showing_ = false;
             const double t = now();
-            if (owner().load() != this || failed_.load()) { planeSet(0); if (found_) { found_ = false; } continue; }
-            if (fd_ < 0) { if (t - lastScan < 2.0) continue; lastScan = t; if (!openDisplay()) continue; }
+            if (owner().load() == this && paused_.load()) { const void* me = this; owner().compare_exchange_strong(me, nullptr); }
+            // not drawing: the canvas is looked for afresh, at once, when this instance draws again
+            if (owner().load() != this || paused_.load() || failed_.load()) { planeSet(0); found_ = false; lastScan = -1; continue; }
+            // the display: looked for every 2 s; one that can't be opened (5 tries) or whose buffer
+            // can't be read (20 in a row) is given up, so the film strips come back
+            if (fd_ < 0)
+            {
+                if (t - lastScan < 2.0) continue;
+                lastScan = t;
+                if (!openDisplay()) { if (++openFails_ >= 5) giveUp("the display can't be opened"); continue; }
+                openFails_ = 0;
+            }
             const double tc = now();
             ModeCrtc* c = drm_.getCrtc(fd_, crtc_);   // waits while MPC's commit is in the kernel
             crtcMax_ = std::max(crtcMax_, now() - tc);
@@ -1587,7 +1653,8 @@ private:
             const bool flipped = fb != lastFb_;
             if (flipped) { ++flips_; lastFb_ = fb; }
             FbMap* m = mapFb(fb);
-            if (!m) continue;
+            if (!m) { if (++mapFails_ >= 20) giveUp("the screen's buffer can't be read"); continue; }
+            mapFails_ = 0;
             if (!found_)
             {
                 if (t - lastScan < 0.5) continue;
@@ -1614,28 +1681,52 @@ private:
                 // page is up and nothing covers its left edge), cut at the Q-Link panel's edge while
                 // that covers the right edge of most rows, hidden otherwise.
                 if (!srcTried_) { srcTried_ = true; findSource(m->s); }   // read only, for planeUpdateMask
-                const bool look = flipped || t - m->visAt >= 0.1 || m->vis.size() != (size_t)ch_;
-                if (look) { visible(*m, t); readPage(*m); }
+                // Another picture on our plane (another plugin's page came up, or its show crossed
+                // with ours): the hardware's word, checked five times a second while we show. The
+                // markers are then read again at once, so a reading up to 0.1 s old never takes the
+                // plane back from the plugin whose page is up now.
+                bool lost = false;
+                if (planeW_ > 0 && t >= planeCheckAt_)
+                {
+                    planeCheckAt_ = t + 0.2;
+                    lost = !planeShowsOurs();
+                }
+                const bool look = lost || flipped || t - m->visAt >= 0.1 || m->vis.size() != (size_t)ch_;
+                if (look) { visible(*m, t); readPage(*m); readTag(*m); }
                 int rows = 0, clipped = 0;
                 for (int y = 0; y < ch_; ++y) { rows += m->vis[(size_t)y]; clipped += m->rclip[(size_t)y]; }
                 // up while most rows show their marker (a notice over the lower rows leaves it up,
                 // see-through under the notice); another page or a popup over the canvas hides it
-                const bool show = rows >= ch_ / 2;
+                bool show = rows >= ch_ / 2;
+                // another CHIMERA instance's page (its tag on the canvas): that instance draws, and
+                // nothing is drawn over a page whose instance doesn't
+                if (show && tagSeen_ != tag_.load())
+                {
+                    const void* other = tagSeen_ > 0 ? tags()[tagSeen_].load() : nullptr;
+                    const void* me = this;
+                    if (other && owner().compare_exchange_strong(me, other))
+                    {
+                        logf("page: instance %d's, handed over", tagSeen_);
+                        planeSet(0);
+                        continue;
+                    }
+                    show = false;
+                }
                 if (show && look) planeUpdateMask(*m);
                 if (show && !planeMaskDirty_.empty() && planeSerial_ == serial_) planeBlit();
                 const int want = !show ? 0 : clipped > ch_ / 2 ? std::max(0, std::min(cw_, kQlinkX - cx_)) : cw_;
-                // shown, but another plugin's picture took the plane (its show crossed with our page
-                // coming up): ours again (not a refusal, so it doesn't count toward giving up)
-                if (planeW_ > 0 && t >= planeCheckAt_)
+                if (lost)
                 {
-                    planeCheckAt_ = t + 0.2;
-                    if (!planeShowsOurs())
+                    // ours no longer: let it go without a hide (the other picture stays). If our page
+                    // is the one up, show ours again (not a refusal; kRetakes in kRetakeWindow s at most)
+                    planeW_ = 0;
+                    if (show)
                     {
                         if (t - planeRetakeFrom_ > kRetakeWindow) { planeRetakeFrom_ = t; planeRetakes_ = 0; }
                         if (++planeRetakes_ > kRetakes) { giveUp("something else keeps showing on the hardware layer"); continue; }
                         logf("layer: plane %u showed another picture: shown again", planeId_);
-                        planeW_ = 0;
                     }
+                    else logf("layer: plane %u handed over to another picture", planeId_);
                 }
                 if (show)
                 {
@@ -1643,10 +1734,13 @@ private:
                     if (planeFull_ || planeSerial_ != serial_) planeBlit();
                 }
                 planeSet(want);
+                showing_ = show;
             }
             if (t - statAt >= 5.0)
             {
                 const double s = t - statAt;
+                if (kLog)
+                {
                 logf("stats: %.1f fps, build %.2f ms, draw %.2f ms, copy %.2f ms (%d px), %.1f flips/s, cpu %.1f %% (thread %.1f %%)",
                      frames_ / s, frames_ ? buildCpu_ / frames_ * 1e3 : 0.0, frames_ ? drawCpu_ / frames_ * 1e3 : 0.0,
                      blits_ ? blitCpu_ / blits_ * 1e3 : 0.0, blits_ ? pixels_ / blits_ : 0, flips_ / s,
@@ -1656,6 +1750,7 @@ private:
                 if (useGpu_ && frames_)
                     logf("  gpu: segments %.2f ms, submit %.2f ms, read back %.2f ms a frame (%ld px; %d segments)",
                          segCpu_ / frames_ * 1e3, submitCpu_ / frames_ * 1e3, readCpu_ / frames_ * 1e3, readPx_ / frames_, gpu_.segs);
+                }
                 frames_ = blits_ = flips_ = pixels_ = 0;
                 readPx_ = 0;
                 crtcMax_ = scrCopyCpu_ = 0;
@@ -1680,6 +1775,8 @@ public:
     void stop() {}
     bool on() const { return false; }
     bool failed() const { return false; }
+    static bool unowned() { return false; }
+    int tag() const { return 0; }
 };
 #endif
 

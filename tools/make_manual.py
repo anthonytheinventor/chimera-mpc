@@ -348,6 +348,11 @@ def load():
     for bn in d.bases:
         if bn not in d.where:
             errors.append("control '%s' is on no page of the manual (tools/make_manual.py page_model)" % bn)
+    # a control the MPC can't automate (GPU Face, 3D) still gets its entry when a page shows it
+    for pm in d.pages:
+        for c in pm["cells"]:
+            if c["base"] not in d.bases and c["name"] in d.params:
+                d.bases.append(c["base"])
 
     # ---- Q-Links in Program mode --------------------------------------------------------------
     qmap = json.loads(read(os.path.join(PROJECT, "skins", "Q-Links.json")))

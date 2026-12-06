@@ -147,6 +147,7 @@ enum ParamIndex
     kLiveFace,                 // GPU Face (EXPERIMENTAL): the head drawn straight onto the screen as the voice moves (src/live_face.h)
     kFace3D,                   // GPU Face's 3D head (engine/src/live3d.rs, from CHIMERA's web view), shown while GPU Face is on
     kFaceTurn,                 // the 3D head's turn (degrees from the side view; 90 faces the screen), shown while 3D is on
+    kFaceTag,                  // GPU Face's tag for this instance (live_face.h tags; "-" while off): set by the plugin, shown by the skin as one pixel, never a control
     kNumParams
 };
 
@@ -157,7 +158,7 @@ constexpr int kPadCustom = kPadBaseMax + 3;     // each pad's own note, from Pad
 constexpr int kPadLearnAll = kPadBaseMax + 4;   // the next 16 Beatbox notes are pads 1 to 16
 constexpr int kNoteLow = 24, kNoteHigh = 60;   // the steps' hum notes: C0..C3 as the MPC names them
 
-bool isDisplay(int i) { return i == kVisFace || i == kVisVelum || i == kTyped || i == kHit || (i >= kVisJaw && i <= kVisSound) || i == kStepLit || i == kTyped2 || i == kLastNote || i == kNow || i == kNext; }
+bool isDisplay(int i) { return i == kFaceTag || i == kVisFace || i == kVisVelum || i == kTyped || i == kHit || (i >= kVisJaw && i <= kVisSound) || i == kStepLit || i == kTyped2 || i == kLastNote || i == kNow || i == kNext; }
 
 // A step's hum note: the Note choice (0 "-", then kNoteLow..) <-> the engine's MIDI note (0: the hum's own)
 float stepNoteMidi(int choice) { return choice <= 0 ? 0.0f : (float)(kNoteLow + choice - 1); }
@@ -377,6 +378,10 @@ public:
             p3.automatable = false;
             addParam(p3);
             addParam(mpc::floatParam("face_turn", "Turn", -180.0f, 180.0f, 35.0f, "deg", 0));
+            // the tag the skin shows on this instance's canvas, so the instance whose page is up draws
+            mpc::Param tg = mpc::choiceParam("face_tag", "Screen Tag", {"-", "1", "2", "3", "4", "5", "6", "7"}, 0);
+            tg.automatable = false;
+            addParam(tg);
         }
         liveSnap_ = cm_live_snap_new();
         texts_ = cm_texts_new();
@@ -876,11 +881,18 @@ private:
                 report(kLiveFace);
                 live = false;
             }
-            if (live && !screen_.on()) screen_.start(liveSnap_);
+            // (and when the instance that drew was switched off or removed, this one takes over)
+            if (live && (!screen_.on() || lf::Screen::unowned())) screen_.start(liveSnap_);
             if (!live && screen_.on())
             {
                 screen_.pause();
                 for (int& l : lastShown) l = -1;
+            }
+            // this instance's tag on its canvas (a saved project or program brings back an old one)
+            {
+                const int tag = live ? screen_.tag() : 0;
+                // (Screen Tag's choices: "-", then 1 to 7)
+                if (getInt(kFaceTag) != tag) { setNormalised(kFaceTag, (float)tag / 7.0f); report(kFaceTag); }
             }
             if (idleLooks > 3 || !running_.load(std::memory_order_acquire))
             {
@@ -1075,7 +1087,7 @@ private:
         info.name         = "CHIMERA MPC";
         info.vendor       = "anthonytheinventor";   // must match plugin.json "manufacturer"
         info.uniqueId     = MPC_FOURCC(kUid[0], kUid[1], kUid[2], kUid[3]);   // must match plugin.json "uid"
-        info.version      = 1002;
+        info.version      = 1100;
         info.isInstrument = true;
         info.numInputs    = 0;
         info.numOutputs   = 2;

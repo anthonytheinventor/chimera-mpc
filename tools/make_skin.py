@@ -1252,6 +1252,16 @@ def live_page_mark(page_name):
     return put("live_page_%d.png" % code, img), (HEAD_BOX[0] + 1, HEAD_BOX[1], 1, 1)
 
 
+def live_tag_strip():
+    """one pixel right of the page's: the instance's tag (live_face.h tags), a film strip of the
+    Screen Tag's eight values, each channel 0 or 16 (bit 0 red, 1 green, 2 blue; live_face.h readTag)"""
+    img = Image.new("RGBA", (1, 8), (0, 0, 0, 255))
+    px = img.load()
+    for k in range(8):
+        px[0, k] = (16 * (k & 1), 16 * (k >> 1 & 1), 16 * (k >> 2 & 1), 255)
+    return put("live_tag.png", img), (HEAD_BOX[0] + 2, HEAD_BOX[1], 1, 1)
+
+
 def shown_without_gpu_face(entries, gpu_face):
     """entries hidden while GPU Face is on (its own readouts take their place)"""
     cond = "IndexedEnabling/0/2/%s" % gpu_face.handle
@@ -1282,6 +1292,10 @@ def face_screen(b, ch, page, face):
         ch.append(image_entry("live canvas", f, bounds, when=(1, 2, b.ref(params["GPU Face"]).handle)))
         f, bounds = live_page_mark(page["name"])
         ch.append(image_entry("live page", f, bounds, when=(1, 2, b.ref(params["GPU Face"]).handle)))
+        if "Screen Tag" in params:
+            f, bounds = live_tag_strip()
+            ch.append(film_entry("live tag", f, 8, b.ref(params["Screen Tag"]).handle, bounds,
+                                 "IndexedEnabling/1/2/%s" % b.ref(params["GPU Face"]).handle))
     readouts_from = len(ch)
     if page.get("readouts"):
         # the slot readouts under the chin (design.md B.3), as live values of the knobs that set them;

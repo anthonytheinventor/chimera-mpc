@@ -314,6 +314,25 @@ what: Hits a square's sound 1.3 times as hard, as CHIMERA's `>` does. It works o
 - On a pad, it multiplies the pad's velocity.
 note: Accents stand out most with Mic FX off: the close mic's compressor evens the hits out.
 
+## GPU Face
+what: Draws the head straight onto the MPC's screen, moving with the voice, in place of the film-strip pictures: the tongue, lips, jaw, soft palate and folds move with every sound, and the air glows as it flows.
+- It draws on a thread of its own with the MPC's graphics chip, never on the audio thread, and only while CHIMERA MPC's page is on the screen.
+- If the MPC can't show it, the switch goes off and the film strips come back.
+- With several CHIMERA MPC instances, each draws its own head on its own page. Up to seven can have GPU Face on at once; an eighth's switch goes back off.
+- It takes about 9% of one core on an MPC One+ while it draws.
+range: Off, On
+
+## 3D
+what: Swaps the flat head for CHIMERA's 3D head, as its web view draws it: the face, the tract and the folds in depth, the far side fading. **Turn** turns it.
+- The switch shows while GPU Face is on.
+- It takes about twice the CPU of the flat head: about 18% of one core on an MPC One+.
+range: Off, On
+
+## Turn
+what: Turns the 3D head around its upright axis. At 0° you see it from the side, the face to the left, as the flat head shows it; at 90° it faces you.
+- The knob shows while 3D is on. A Q-Link turns it, and the MPC records it as automation.
+try: 35°, the default, shows the face and the tract together.
+
 ## HQ
 what: Runs the voice at 2× oversampling, as CHIMERA's desktop plugin does, with no tone filters.
 - It takes about twice the CPU of the standard voice.

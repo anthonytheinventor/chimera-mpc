@@ -525,6 +525,10 @@ CHIMERA MPC's standard voice runs the airway at the sample rate, with tone filte
 
 The BODY page also holds the setup switches: **Whisper**, **Breathe**, **Restart** and **MPE**.
 
+## GPU Face
+
+The **SCREEN** controls on the BODY page draw the head live. **GPU Face** draws it straight onto the screen with the MPC's graphics chip, moving with the voice. **3D** shows while GPU Face is on and swaps in CHIMERA's 3D head; **Turn** shows while 3D is on and turns it. GPU Face is off by default.
+
 ::: page BODY
 epigraph: The body and the setup switches.
 :::
@@ -566,7 +570,7 @@ CHIMERA MPC never holds back what it plays, whether the MPC's sequence runs or n
 
 | What plays | When it sounds |
 |---|---|
-| **Beatbox's beat**, following the MPC | On its steps. CHIMERA MPC knows the pattern ahead and starts each sound early by as much as it needs. Only the steps in the first 180 ms after you press play come up to 180 ms late. |
+| **Beatbox's beat**, following the MPC | On its steps. CHIMERA MPC knows the pattern ahead and starts each sound early by as much as it needs. Only in the first 180 ms after you press play can a step come late: as soon as the mouth can make it, or not at all if it would run into the next step. |
 | **Pads, drum keys and the hum** | As soon as the mouth can make them: **100 to 174 ms** after you strike, depending on the sound. |
 | **Sing** | At once: the consonants first, then the vowel. To put the vowels exactly on the beat, move a recorded part's notes a little earlier. |
 

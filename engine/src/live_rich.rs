@@ -310,7 +310,8 @@ impl Expression {
     /// dt: the real time since the last update (s)
     fn update(&mut self, t: Option<&Tele>, dt: f64, rng: &mut Rng) {
         self.clock += dt;
-        let voiced = t.is_some_and(|t| t.voicing > 0.45 && t.gate > 0.3 && t.f0 > 30.0 && t.out_rms > 0.004);
+        // (the voice runs limiter::HEADROOM lower than CHIMERA's own; the plugin's limiter makes it up)
+        let voiced = t.is_some_and(|t| t.voicing > 0.45 && t.gate > 0.3 && t.f0 > 30.0 && t.out_rms > 0.004 * crate::limiter::HEADROOM);
         // cheeks: the pressure in the mouth just behind the lips
         let puff_to = t.map_or(0.0, |t| smooth(1.5, 7.0, mouth_pressure(t)));
         self.puff = self.cheeks.step(puff_to, dt).clamp(-0.35, 1.25);
