@@ -339,6 +339,15 @@ holds back what it plays and reports no latency.
    bank A. Or keep the track's pads as they are: tap **LEARN ALL 16** on the BEATBOX page and hit pads 1
    to 16 in turn.
 
+### Tested on
+
+| Version | MPC | MPC OS | Date |
+|---|---|---|---|
+| 1.1.0 | MPC One+ | 3.10.1.12 | 2026-12-05 |
+| 1.0.0 | MPC One+ | 3.10.1.12 | 2026-11-28 |
+
+The same list is in [tested.json](tested.json), which the Open MPC catalog reads.
+
 ## Made to fit a 32-bit MPC
 
 CHIMERA simulates the airway sample by sample, and as its desktop plugin runs it, the engine needs 2.4
