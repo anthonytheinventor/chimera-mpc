@@ -268,6 +268,7 @@ pub(crate) fn mpc_voice(fs: f64, body: BodyMix, hq: bool) -> Box<HumanVoice> {
     v.set_contact_reapply(false);
     v.airway.net.approx = APPROX_WALLS | APPROX_KINETIC;
     v.set_fast_airway(true);
+    v.set_scope(false); // nothing here shows it; the rest of the telemetry: ChimeraMpc::render
     if os == 1 || hq {
         // what the anatomy every 4 control steps leaves (beat-lab "fix C"), at 1x and in HQ alike:
         // a closure's slew limits taken in 4 steps and the tongue kept out of the palate between
@@ -443,6 +444,9 @@ pub struct ChimeraMpc {
     mouth_key: u32,
     live_tele: chimera::voice::human_voice::VoiceTelemetry,
     live_tele_at: f64,
+    /// samples the airway's telemetry still runs: cm_live_publish asks for it each block, and
+    /// without it (GPU Face off) nothing reads it
+    live_left: usize,
     /// the screen's "NOW\nNEXT" and a serial that moves when it changes
     now_next: [u8; NOW_NEXT_BYTES],
     now_next_len: usize,
@@ -582,6 +586,7 @@ impl ChimeraMpc {
                 t
             },
             live_tele_at: f64::NEG_INFINITY,
+            live_left: 0,
             now_next: [0; NOW_NEXT_BYTES],
             now_next_len: 0,
             now_next_serial: 0,
@@ -1722,6 +1727,8 @@ impl ChimeraMpc {
         }
         self.glide_expression(out.len());
         self.follow_gain(out.len());
+        self.engine.voice_mut().set_telemetry(self.live_left > 0);
+        self.live_left = self.live_left.saturating_sub(out.len());
         self.engine.render(out);
         // (a non-finite sample would stay in the limiter's lookahead: it never gets there)
         for x in out.iter_mut() {
@@ -2560,6 +2567,7 @@ pub extern "C" fn cm_live_publish(h: *mut ChimeraMpc, s: *const LiveSnapHandle) 
         // SAFETY: the plugin keeps the snapshot alive while engines publish into it
         let snap = unsafe { &*(s as *const live::Snapshot) };
         snap.publish(&e.engine.voice().artic.x, e.face.level);
+        e.live_left = (e.fs * 0.25) as usize;
         // the airway's telemetry for the GPU drawing, about 60 times a second (it averages the
         // pressure over the time since the last)
         let clock = e.engine.clock();

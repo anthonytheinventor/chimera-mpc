@@ -14,6 +14,8 @@ pub const HEADROOM: f64 = 0.354_813_389_233_575_5;
 /// The lookahead (samples): about 0.7 ms at 44.1 kHz.
 pub const LOOKAHEAD: usize = 32;
 const RING: usize = 64;
+/// The samples the gain looks at: the lookahead and the one leaving now.
+const WINDOW: usize = LOOKAHEAD + 1;
 /// The ceiling, as CHIMERA's limiter.
 const CEILING: f32 = 0.75;
 
@@ -25,6 +27,12 @@ pub struct Limiter {
     hold_n: usize,
     attack: f32,
     release: f32,
+    // the loudest sample of the last WINDOW, in constant time: the samples come in runs of WINDOW;
+    // `after[k]` is the loudest of the finished run from its k on, `front` of the run so far
+    run: [f32; WINDOW],
+    after: [f32; WINDOW + 1],
+    front: f32,
+    at: usize,
 }
 
 impl Limiter {
@@ -38,7 +46,37 @@ impl Limiter {
             // the gain reaches 98 % of the way down within the lookahead
             attack: 1.0 - (-4.0 / LOOKAHEAD as f32).exp(),
             release: 1.0 - (-1.0 / (0.2 * fs) as f32).exp(),
+            run: [0.0; WINDOW],
+            after: [0.0; WINDOW + 1],
+            front: 0.0,
+            at: 0,
         }
+    }
+
+    /// The loudest of the last WINDOW samples, `a` (a magnitude) the newest.
+    #[inline(always)]
+    fn loudest(&mut self, a: f32) -> f32 {
+        let k = self.at;
+        self.run[k] = a;
+        if a > self.front {
+            self.front = a;
+        }
+        // this run's samples so far, and the finished run's that are still in the window
+        let old = self.after[k + 1];
+        let peak = if old > self.front { old } else { self.front };
+        self.at = k + 1;
+        if self.at == WINDOW {
+            let mut m = 0.0f32;
+            for j in (0..WINDOW).rev() {
+                if self.run[j] > m {
+                    m = self.run[j];
+                }
+                self.after[j] = m;
+            }
+            self.front = 0.0;
+            self.at = 0;
+        }
+        peak
     }
 
     pub fn process(&mut self, out: &mut [f32]) {
@@ -47,10 +85,7 @@ impl Limiter {
             let x = *s * makeup;
             self.ring[self.pos & (RING - 1)] = x;
             // the gain the loudest sample in the lookahead (and the one leaving now) needs
-            let mut peak = 0.0f32;
-            for k in 0..=LOOKAHEAD {
-                peak = peak.max(self.ring[self.pos.wrapping_sub(k) & (RING - 1)].abs());
-            }
+            let peak = self.loudest(x.abs());
             let want = if peak > CEILING { CEILING / peak } else { 1.0 };
             if want < self.gain {
                 self.gain += (want - self.gain) * self.attack;
