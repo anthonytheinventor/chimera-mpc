@@ -40,6 +40,8 @@ try: 20 to 40% for a natural voice.
 ## Glide
 what: How long the pitch takes to slide from one note to the next.
 - Short settings jump between notes. Long settings swoop, like a singer sliding up to a note.
+- In Sing, the slide joins notes that overlap: press the next key before you let go of the last. A note after a gap starts at its own pitch.
+- In Sing and Play, the pitch wheel follows your hand at any Glide setting.
 try: 40 to 80 ms for a natural voice, 200 ms and up for an obvious slide.
 
 ## Breathy
@@ -189,6 +191,12 @@ listen: Turn it on, then shape the vowel with the knobs: you hear each move as y
 ## Restart
 what: With Restart on, Sing and Speak go back to Start Syl and Start Line each time the MPC's sequence starts, so every take begins on the same word.
 - Off, they carry on from wherever they stopped.
+
+## Bend Range
+what: How far the pitch wheel bends the voice, up and down, in semitones.
+- MPE note channels keep their own ±48 semitones. At 0 the wheel does nothing.
+range: 0 to 24 semitones
+try: 2 for natural bends, 12 for octave dives.
 
 ## MPE
 what: With MPE on, MIDI channels 2 to 16 each carry one note with its own expression, as an MPE controller sends them: its own pitch bend (up to ±48 semitones), its own pressure, and its own slide (CC 74), which moves Bright.

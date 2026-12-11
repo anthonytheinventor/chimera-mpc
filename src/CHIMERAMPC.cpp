@@ -148,6 +148,7 @@ enum ParamIndex
     kFace3D,                   // GPU Face's 3D head (engine/src/live3d.rs, from CHIMERA's web view), shown while GPU Face is on
     kFaceTurn,                 // the 3D head's turn (degrees from the side view; 90 faces the screen), shown while 3D is on
     kFaceTag,                  // GPU Face's tag for this instance (live_face.h tags; "-" while off): set by the plugin, shown by the skin as one pixel, never a control
+    kBendRange,                // the pitch wheel's range each way, semitones (MPE note channels keep their own 48)
     kNumParams
 };
 
@@ -383,6 +384,7 @@ public:
             tg.automatable = false;
             addParam(tg);
         }
+        addParam(mpc::intParam("bend_range", "Bend Range", 0, 24, 2, "st"));
         liveSnap_ = cm_live_snap_new();
         texts_ = cm_texts_new();
 
@@ -603,6 +605,7 @@ public:
         for (int i = 0; i < 16; ++i) padMap[i] = getInt(kPadMap1 + i);
         cm_pad_map(e, padMap);
         cm_set_hq(e, get(kHq) >= 0.5f ? 1 : 0);
+        cm_bend_range(e, get(kBendRange));
         const mpc::Transport& t = ctx.transport;
         cm_transport(e, t.playing ? 1 : 0, t.tempoValid ? 1 : 0, t.bpm, t.ppqValid ? 1 : 0, t.ppqPos, ctx.numFrames);
         // with Follow Host on, Tempo is the MPC's (stopped too, when it gives one): Play Beat runs at
@@ -1087,7 +1090,7 @@ private:
         info.name         = "CHIMERA MPC";
         info.vendor       = "anthonytheinventor";   // must match plugin.json "manufacturer"
         info.uniqueId     = MPC_FOURCC(kUid[0], kUid[1], kUid[2], kUid[3]);   // must match plugin.json "uid"
-        info.version      = 1100;
+        info.version      = 1200;
         info.isInstrument = true;
         info.numInputs    = 0;
         info.numOutputs   = 2;

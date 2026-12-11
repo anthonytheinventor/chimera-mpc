@@ -108,6 +108,8 @@ void cm_pad_notes(ChimeraMpc* engine, int* out3);
 void cm_text_cursor(ChimeraMpc* engine, int from_end);
 // Custom's table of the pads' notes (16 values, Pad Map 1-16). The audio thread, once a block.
 void cm_pad_map(ChimeraMpc* engine, const int* map16);
+// The pitch wheel's range each way, 0..24 semitones (2 until it is set). The audio thread, once a block.
+void cm_bend_range(ChimeraMpc* engine, float semitones);
 // HQ: 1 for the voices at plain 2x with fix C (built by the engine's thread; they take over when ready). Once a block.
 void cm_set_hq(ChimeraMpc* engine, int on);
 // 1 when the voices are at the quality cm_set_hq asks for.

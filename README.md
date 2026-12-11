@@ -79,6 +79,7 @@ Each note sings the next syllable of the lyrics, as CHIMERA's Sing mode does.
   the drive to sing your own words, or type them on the WORDS page.
 - **Start Syl** sets where the lyrics start. Its turn covers the slot from its first syllable to its
   last, and it shows the syllable it lands on (`3 there`).
+- **Glide** sets the slide between notes that overlap: press the next key before you let go of the last.
 - On the SING page, in front of the face, **NOW** shows the syllable just sung and **NEXT** the one
   the next note sings. A vowel carried on to the next note (a `-` or `~` between spaces in the lyrics)
   reads as its syllable with a `~`.
@@ -273,7 +274,7 @@ show it, the switch goes off and the film strips come back. It is off by default
 | **KIT**<br><sub>press BEATBOX again</sub> | **BEAT** Beat · Tempo · Swing · Mic FX<br>**HUM VOICE** Breath · Pressed · Bright · Glide<br>**TRANSPORT** Follow Host · Play Beat · Gain · Pad 1 Note | the ten pads |
 | **NOTES**<br><sub>press BEATBOX a third time</sub> | each square's Note and an Accent button, laid out as the MPC's pads | the vocal tract, the beat's name and tempo |
 | **WORDS**<br><sub>function key 5</sub> | one row: Type Into · Type Slot · Speech Rate · Start Line | the text being typed, with a full-width keyboard below |
-| **BODY**<br><sub>function key 6</sub> | **BODY** Body · Female · Child · Gain<br>**SETUP** MPE · Restart · Whisper · Breathe<br>**SCREEN** GPU Face · 3D · Turn | the vocal tract and the credit; the body chips are in the top bar |
+| **BODY**<br><sub>function key 6</sub> | **BODY** Body · Female · Child · Gain<br>**SETUP** MPE · Restart · Whisper · Breathe<br>**SCREEN** GPU Face · 3D · Turn<br>**WHEEL** Bend Range | the vocal tract and the credit; the body chips are in the top bar |
 
 ## Bodies and presets
 
@@ -307,7 +308,7 @@ the plugin's preset menu).
 | Control | What it does |
 |---|---|
 | **Velocity** | In Play and Sing, sets the breath: soft keys breathe gently, hard ones push harder and brighter. |
-| **Pitch wheel** | Bends ±2 semitones. |
+| **Pitch wheel** | Bends up to **Bend Range** each way: 0 to 24 semitones, 2 by default (BODY page). |
 | **Aftertouch** | Channel or key pressure breathes harder. |
 | **MPE** | With **MPE** on, MIDI channels 2 to 16 carry one note each: its own bend (±48 semitones), pressure, and slide (CC 74), which moves the brightness. |
 

@@ -1559,8 +1559,6 @@ struct Slot {
     ipa: bool,
 }
 
-const NOT_ON_THE_MAP: [&str; 4] = ["ɿ", "ʅ", "u̠", "ʊ̠"];
-
 /// the calibrated vowel nearest (F1, F2) for this body (AnatomyView nearestVowel)
 fn nearest_vowel(f1: f64, f2: f64, body_name: &str, body_scale: f64) -> String {
     let table = chimera::phonetics::planner::vowel_table();
@@ -1581,9 +1579,9 @@ fn nearest_vowel(f1: f64, f2: f64, body_name: &str, body_scale: f64) -> String {
     let mut best = String::from("-");
     let mut bd = f64::INFINITY;
     // the vowel space the chart and the pad have (analysis.ts: the catalog's vowels but the
-    // Mandarin-only ones)
+    // Mandarin- and Finnish-only ones)
     for v in chimera::phonetics::vowel_data::VOWELS {
-        if NOT_ON_THE_MAP.contains(&v.ipa) {
+        if crate::NOT_ON_THE_MAP.contains(&v.ipa) {
             continue;
         }
         let Some(vt) = vs.get(v.ipa) else { continue };

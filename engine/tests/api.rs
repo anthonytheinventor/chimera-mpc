@@ -1885,3 +1885,206 @@ fn learn_all_carries_on_across_a_body_change() {
     cm_pad_learn(r.h, out.as_mut_ptr());
     assert_eq!(out[0], 5, "a body change sent Learn All back");
 }
+
+/// The pitch every 10 ms from sample `from` on (1536-sample frames; 0 where unvoiced).
+fn pitch_track(x: &[f32], from: usize, seconds: f64) -> Vec<f64> {
+    (0..(seconds * 100.0) as usize)
+        .map(|k| {
+            let a = from + (k as f64 * 0.01 * FS) as usize;
+            let frame: Vec<f64> = x[a..a + 1536].iter().map(|&v| v as f64).collect();
+            chimera::analysis::pitch::yin_pitch(&frame, FS, Default::default()).f0
+        })
+        .collect()
+}
+
+/// How long (ms) until the pitch has gone 90 % of the way from `lo` up to `hi`.
+fn ms_to_reach(t: &[f64], lo: f64, hi: f64) -> usize {
+    let goal = lo * (hi / lo).powf(0.9);
+    10 * t.iter().position(|&f| f > goal && f < hi * 1.1).unwrap_or(t.len())
+}
+
+#[test]
+fn glide_slides_sings_overlapping_notes_and_only_those() {
+    // ms from A3 to E4 at this Glide: the second key pressed with the first still down, or after it
+    let slide = |glide: f32, legato: bool| {
+        let mut r = Rig::new();
+        r.set(p::VIBRATO, 0.0);
+        r.set(p::GLIDE, glide);
+        r.wait_for_lyrics();
+        cm_note_on(r.h, 57, 100);
+        r.render(0.8);
+        if !legato {
+            cm_note_off(r.h, 57);
+        }
+        let a = r.out.len();
+        cm_note_on(r.h, 64, 100);
+        r.render(1.8);
+        ms_to_reach(&pitch_track(&r.out, a, 1.6), 220.0, 329.6)
+    };
+    let (short, long, apart) = (slide(0.03, true), slide(0.4, true), slide(0.4, false));
+    println!("Glide 30 ms: {short} ms, 400 ms: {long} ms, 400 ms with a gap: {apart} ms");
+    assert!(short <= 140 && long > 700, "{short} {long}");
+    assert!(apart <= 200, "a note after a gap takes its pitch at once: {apart} ms");
+}
+
+#[test]
+fn sing_slides_back_to_a_key_still_down() {
+    let mut r = Rig::new();
+    r.set(p::VIBRATO, 0.0);
+    r.set(p::GLIDE, 0.3);
+    r.wait_for_lyrics();
+    cm_note_on(r.h, 64, 100);
+    r.render(0.5);
+    cm_note_on(r.h, 57, 100);
+    r.render(2.0);
+    let a = r.out.len();
+    cm_note_off(r.h, 57);
+    r.render(1.8);
+    let ms = ms_to_reach(&pitch_track(&r.out, a, 1.6), 220.0, 329.6);
+    assert!((400..1200).contains(&ms), "{ms} ms");
+}
+
+#[test]
+fn vibrato_reaches_the_note_being_sung() {
+    let mut r = Rig::new();
+    r.set(p::VIBRATO, 0.0);
+    r.wait_for_lyrics();
+    cm_note_on(r.h, 57, 100);
+    r.render(1.5);
+    let spread = |r: &mut Rig| {
+        let a = r.out.len();
+        r.render(1.0);
+        let t: Vec<f64> = pitch_track(&r.out, a, 0.8).into_iter().filter(|&f| f > 50.0).collect();
+        let (lo, hi) = t.iter().fold((f64::MAX, 0f64), |(l, h), &f| (l.min(f), h.max(f)));
+        1200.0 * (hi / lo).log2()
+    };
+    let straight = spread(&mut r);
+    r.set(p::VIBRATO, 100.0);
+    r.render(1.0);
+    let wavering = spread(&mut r);
+    assert!(wavering > straight + 80.0, "{straight:.0} cents, then {wavering:.0}");
+}
+
+#[test]
+fn the_wheel_follows_bend_range_and_not_glide() {
+    let mut r = Rig::new();
+    r.set(p::MODE, 1.0);
+    r.set(p::VIBRATO, 0.0);
+    r.set(p::GLIDE, 0.6);
+    r.render(0.05);
+    cm_note_on(r.h, 45, 100);
+    r.render(4.0);
+    let at = |r: &mut Rig, range: f32| {
+        cm_bend_range(r.h, range);
+        r.render(0.5);
+        let a = r.out.len();
+        r.render(0.4);
+        12.0 * (pitch_of(&r.out[a..]) / 110.0).log2()
+    };
+    // 2 semitones until it is set, at the wheel's own 30 ms however long Glide is
+    let a = r.out.len();
+    cm_pitch_bend(r.h, 1.0);
+    r.render(0.6);
+    let ms = ms_to_reach(&pitch_track(&r.out, a, 0.5), 110.0, 123.5);
+    assert!(ms <= 120, "{ms} ms");
+    for (range, want) in [(2.0, 2.0), (12.0, 12.0), (24.0, 24.0), (0.0, 0.0), (99.0, 24.0), (f32::NAN, 2.0)] {
+        let got = at(&mut r, range);
+        assert!((got - want).abs() < 0.3, "Bend Range {range}: {got:.2} semitones");
+    }
+}
+
+#[test]
+fn an_extreme_bend_leaves_no_silence() {
+    let mut r = Rig::new();
+    r.set(p::MODE, 1.0);
+    r.set(p::MPE, 1.0);
+    r.render(0.05);
+    cm_midi(r.h, 0x92, 120, 100);
+    r.render(0.5);
+    cm_midi(r.h, 0xE2, 127, 127);
+    r.render(2.0);
+    cm_midi(r.h, 0xE2, 0, 64);
+    r.render(0.2);
+    cm_midi(r.h, 0x92, 57, 100);
+    r.render(0.3);
+    let a = r.out.len();
+    r.render(0.3);
+    assert!(rms(&r.out[a..]) > 0.02, "silent after the bend");
+}
+
+#[test]
+fn a_body_change_keeps_a_held_notes_pitch() {
+    for mode in [0.0, 1.0] {
+        let mut r = Rig::new();
+        r.set(p::MODE, mode);
+        r.set(p::VIBRATO, 0.0);
+        r.set(p::GLIDE, 0.6);
+        r.wait_for_lyrics();
+        // two keys, so Sing is sliding at Glide
+        cm_note_on(r.h, 64, 100);
+        r.render(0.3);
+        cm_note_on(r.h, 57, 100);
+        r.render(4.0);
+        let a = r.out.len();
+        r.set(p::BODY, 1.0);
+        r.render(1.0);
+        // (the voices' change-over itself takes a moment)
+        let off: Vec<f64> = pitch_track(&r.out, a, 0.9)[15..].iter().filter(|&&f| f > 0.0).map(|f| (12.0 * (f / 220.0).log2()).abs()).collect();
+        let worst = off.iter().fold(0f64, |m, &x| m.max(x));
+        assert!(off.len() > 60 && worst < 0.6, "mode {mode}: {worst:.2} semitones off, {} frames", off.len());
+    }
+}
+
+#[test]
+fn a_wheel_moved_in_silence_is_there_when_the_note_starts() {
+    for mode in [0.0, 1.0] {
+        let mut r = Rig::new();
+        r.set(p::MODE, mode);
+        r.set(p::VIBRATO, 0.0);
+        r.wait_for_lyrics();
+        cm_bend_range(r.h, 24.0);
+        cm_pitch_bend(r.h, 1.0);
+        cm_note_on(r.h, 45, 100);
+        r.render(0.6);
+        cm_note_off(r.h, 45);
+        // long enough for the voice to stop computing
+        r.render(4.0);
+        cm_pitch_bend(r.h, 0.0);
+        r.render(0.5);
+        let a = r.out.len();
+        cm_note_on(r.h, 57, 100);
+        r.render(0.8);
+        let t = pitch_track(&r.out, a, 0.5);
+        let sharpest = t.iter().filter(|&&f| f > 0.0).fold(0f64, |m, &f| m.max(12.0 * (f / 220.0).log2()));
+        assert!(sharpest < 0.6, "mode {mode}: starts {sharpest:.2} semitones sharp");
+    }
+}
+
+#[test]
+fn a_slide_let_go_carries_on_in_the_tail_until_the_notes_are_stopped() {
+    // the most semitones above A3 in the first 80 ms of the tail, the last key of a slide to E4 gone
+    let tail = |stop: bool| {
+        let mut r = Rig::new();
+        r.set(p::VIBRATO, 0.0);
+        r.set(p::GLIDE, 0.6);
+        r.wait_for_lyrics();
+        cm_note_on(r.h, 57, 100);
+        r.render(0.8);
+        cm_note_on(r.h, 64, 100);
+        r.render(0.15);
+        let a = r.out.len();
+        if stop {
+            cm_all_notes_off(r.h);
+        } else {
+            // (the lower key first: the other way round would slide back to it)
+            cm_note_off(r.h, 57);
+            cm_note_off(r.h, 64);
+        }
+        r.render(0.4);
+        let t = pitch_track(&r.out, a, 0.3);
+        t[..8].iter().filter(|&&f| f > 0.0).fold(0f64, |m, &f| m.max(12.0 * (f / 220.0).log2()))
+    };
+    let (let_go, stopped) = (tail(false), tail(true));
+    assert!(let_go > 0.2 && let_go < 2.5, "a key let go: the slide ends at its own Glide: {let_go:.2} semitones");
+    assert!(stopped > 4.0, "the notes stopped: Glide is over: {stopped:.2} semitones");
+}

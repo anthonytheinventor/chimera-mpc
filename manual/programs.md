@@ -7,7 +7,7 @@ MPC's order and adds every setting that differs from Init (read from src/CHIMERA
 CHIMERA's own defaults: a clean adult male voice with a light vibrato. The place to start your own voice.
 
 ## Natural
-A relaxed, unforced voice with a lighter vibrato and a quicker glide. Good for speech and for simple melodies.
+A relaxed, unforced voice with a lighter vibrato. Good for speech and for simple melodies.
 
 ## Breathy
 A soft female voice with a lot of air in it and a slow glide: the close, intimate sound of a whispered pop vocal.

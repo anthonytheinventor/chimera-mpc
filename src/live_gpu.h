@@ -479,7 +479,10 @@ public:
             f_.eglMakeCurrent(dpy_, nullptr, nullptr, nullptr);
             f_.eglDestroyContext(dpy_, ctx_);
         }
-        if (dpy_) f_.eglTerminate(dpy_);
+        // the surfaceless display is the whole process's: every instance, and every other plugin that
+        // draws this way, has the same one, and terminating it would take theirs away. Only a GBM
+        // display is ours alone (made from gbmDev_, which goes below).
+        if (dpy_ && gbmDev_) f_.eglTerminate(dpy_);
         if (f_.eglReleaseThread) f_.eglReleaseThread();
         if (gbmDev_ && f_.gbm_device_destroy) f_.gbm_device_destroy(gbmDev_);
         if (gbmFd_ >= 0) close(gbmFd_);

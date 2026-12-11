@@ -39,7 +39,7 @@ use chimera::phonetics::beatbox::{BEAT_PRESETS, BeatStep, parse_beat};
 use chimera::phonetics::planner::vowel_table;
 use chimera::phonetics::sing::LiveSyllable;
 use chimera::phonetics::vowel_data::VOWELS;
-use chimera::voice::human_voice::{HumanVoice, SourcePatch, oversample_for};
+use chimera::voice::human_voice::{DEFAULT_SOURCE, HumanVoice, SCORE_GLIDE, SourcePatch, oversample_for};
 use close_mic::CloseMic;
 use std::ffi::{CStr, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -131,8 +131,10 @@ const PAD_ACCENT_MAX: f64 = 1.6;
 pub const NOW_NEXT_TEXT: usize = 31;
 const NOW_NEXT_BYTES: usize = 2 * NOW_NEXT_TEXT + 1;
 
-/// Pitch bend range each way (semitones), as CHIMERA's plugin; an MPE note channel's.
+/// The wheel's bend range each way (semitones) until cm_bend_range sets it, and its most, as
+/// CHIMERA's plugin; an MPE note channel's.
 const BEND_RANGE: f64 = 2.0;
+const BEND_RANGE_MAX: f64 = 24.0;
 const MPE_BEND_RANGE: f64 = 48.0;
 /// Full pressure raises the breath by this fraction of the Breath parameter; the breath's most;
 /// how far a full slide moves the brightness from where the note started; the glide of pressure
@@ -295,7 +297,7 @@ const BODY_NAMES: [&str; 3] = ["male", "female", "child"];
 /// The articulators the vowel pad sets, in the order `cm_vowel_posture` returns them.
 const PAD_KEYS: [ArticKey; 9] = [ArticKey::TbX, ArticKey::TbY, ArticKey::Jaw, ArticKey::LipAp, ArticKey::LipProt, ArticKey::LipWidth, ArticKey::Root, ArticKey::Larynx, ArticKey::TtCurl];
 /// The vowels the pad leaves out (Mandarin and Finnish only, as CHIMERA's own pad).
-const NOT_ON_THE_MAP: [&str; 7] = ["ɿ", "ʅ", "u̠", "ʊ̠", "æ̞", "u̝", "ɑ̠"];
+pub(crate) const NOT_ON_THE_MAP: [&str; 7] = ["ɿ", "ʅ", "u̠", "ʊ̠", "æ̞", "u̝", "ɑ̠"];
 
 #[derive(Clone, Copy)]
 struct PadVowel {
@@ -402,6 +404,16 @@ struct Transport {
     beats: Option<f64>,
 }
 
+/// Sing's slide from note to note, as CHIMERA's plugin (SingGlide): Glide sets it between notes
+/// that overlap, and back to a key still down; a note after a silence takes its pitch in 30 ms.
+#[derive(Clone, Copy, PartialEq)]
+enum SingGlide {
+    Off,
+    On,
+    /// the last key let go during a slide: it ends at the Glide it had
+    Tail(f64),
+}
+
 pub struct ChimeraMpc {
     engine: Engine,
     fs: f64,
@@ -489,6 +501,10 @@ pub struct ChimeraMpc {
     /// slide where the sounding note started, each key's pressure, each key's channel
     bend: [f32; 16],
     last_bend: f32,
+    /// the wheel's range each way, semitones (the plugin's Bend Range)
+    bend_range: f64,
+    /// Sing's slide between notes
+    sing_glide: SingGlide,
     pressure: [f32; 16],
     slide: [f32; 16],
     slide_origin: [f32; 16],
@@ -601,6 +617,8 @@ impl ChimeraMpc {
             key_bend: 1.0,
             bend: [0.5; 16],
             last_bend: 0.5,
+            bend_range: BEND_RANGE,
+            sing_glide: SingGlide::Off,
             pressure: [0.0; 16],
             slide: [0.5; 16],
             slide_origin: [0.5; 16],
@@ -655,6 +673,7 @@ impl ChimeraMpc {
         // the outgoing voice gets its own level back (Gain is on the playing one only)
         self.engine.voice_mut().output_gain = self.base_gain;
         self.engine.install_voice(&mut voice, mix);
+        self.engine.voice_mut().carry_pitch(&voice);
         // the mode's tone (a voice is built with Sing's)
         set_tone(self.engine.voice_mut(), self.fs, self.mode == MODE_BEATBOX);
         self.base_gain = self.engine.voice().output_gain;
@@ -1149,10 +1168,14 @@ impl ChimeraMpc {
             // while singing, the notes' own gestures carry the vibrato (as CHIMERA's plugin)
             let depth = if self.mode == MODE_PLAY { q[p::VIBRATO] as f64 } else { 0.0 };
             self.singer.vibrato = q[p::VIBRATO] as f64;
+            if changed(p::VIBRATO) && self.mode == MODE_SING {
+                // the notes' gestures hold the depth they were planned with: the held note's too
+                self.engine.set_sung_vibrato(self.singer.vibrato);
+            }
+            self.apply_glide();
             // the breath and brightness come from the expression (render)
             self.engine.set_source(&SourcePatch {
                 tension: Some(q[p::PRESSED] as f64),
-                glide: Some(q[p::GLIDE] as f64),
                 breathiness: Some(q[p::BREATHY] as f64),
                 roughness: Some(q[p::ROUGH] as f64),
                 fry: Some(q[p::FRY] as f64),
@@ -1387,6 +1410,24 @@ impl ChimeraMpc {
         self.engine.set_gate(if on { 1.0 } else { 0.0 });
     }
 
+    /// Glide (s) as the mode takes it, and the bends' own 30 ms, as CHIMERA's plugin: in Sing it is
+    /// the slide from note to note (see SingGlide); in Play the slide between keys. A bend follows
+    /// the wheel in both, however long Glide is.
+    fn apply_glide(&mut self) {
+        let knob = self.params[p::GLIDE] as f64;
+        let (source, score, bend) = match (self.mode, self.sing_glide) {
+            (MODE_SING, SingGlide::On) => (knob.max(DEFAULT_SOURCE.glide), knob.max(SCORE_GLIDE), Some(SCORE_GLIDE)),
+            (MODE_SING, SingGlide::Tail(g)) => (DEFAULT_SOURCE.glide, g, Some(SCORE_GLIDE)),
+            (MODE_SING, SingGlide::Off) => (DEFAULT_SOURCE.glide, SCORE_GLIDE, Some(SCORE_GLIDE)),
+            (MODE_PLAY, _) => (knob, SCORE_GLIDE, Some(SCORE_GLIDE)),
+            // Speak and Beatbox: their plans set the pitch; Glide is only the way between them
+            _ => (knob.max(DEFAULT_SOURCE.glide), SCORE_GLIDE, None),
+        };
+        self.engine.set_score_glide(score);
+        self.engine.set_bend_glide(bend);
+        self.engine.set_source(&SourcePatch { glide: Some(source), ..Default::default() });
+    }
+
     /// The engine's bend: the key's transposition (Speak), the wheel, the sounding note's own
     /// bend (MPE).
     fn update_bend(&mut self) {
@@ -1394,7 +1435,7 @@ impl ChimeraMpc {
         let wheel = if mpe { self.bend[0] } else { self.last_bend } as f64;
         let ch = self.expr_channel as usize;
         let note = if mpe && ch != 0 { pow(2.0, (self.bend[ch] as f64 - 0.5) * 2.0 * MPE_BEND_RANGE / 12.0) } else { 1.0 };
-        self.engine.set_bend(self.key_bend * pow(2.0, (wheel - 0.5) * 2.0 * BEND_RANGE / 12.0) * note);
+        self.engine.set_bend(self.key_bend * pow(2.0, (wheel - 0.5) * 2.0 * self.bend_range / 12.0) * note);
     }
 
     /// The breath and brightness the expression asks for: the sounding note's pressure on the
@@ -1500,6 +1541,12 @@ impl ChimeraMpc {
         match self.mode {
             MODE_SING => {
                 self.singer.delay = 0.0;   // at once, sequenced or live (see BEAT_LOOKAHEAD)
+                match self.singer.sounding_note() {
+                    Some(prev) if prev != note => self.sing_glide = SingGlide::On,
+                    Some(_) => {}
+                    None => self.sing_glide = SingGlide::Off,
+                }
+                self.apply_glide();
                 self.singer.note_on(&mut self.engine, note, velocity as f64);
                 if let Some(i) = self.singer.sung() {
                     self.sing_now = Some(i);
@@ -1571,7 +1618,15 @@ impl ChimeraMpc {
         match self.mode {
             MODE_SING => {
                 self.singer.delay = 0.0;
-                self.singer.note_off(&mut self.engine, note)
+                let was = self.singer.sounding_note();
+                self.singer.note_off(&mut self.engine, note);
+                match self.singer.sounding_note() {
+                    // back to a key still down: a slide too
+                    Some(n) if Some(n) != was => self.sing_glide = SingGlide::On,
+                    None if self.sing_glide == SingGlide::On => self.sing_glide = SingGlide::Tail((self.params[p::GLIDE] as f64).max(SCORE_GLIDE)),
+                    _ => return,
+                }
+                self.apply_glide();
             }
             // a line is a one-shot: it ends by itself, or when the next one cuts it
             MODE_SPEAK => {}
@@ -1621,6 +1676,8 @@ impl ChimeraMpc {
     /// Stop everything the keys are doing (mode change, transport stop, all notes off).
     fn stop_notes(&mut self) {
         self.singer.stop_all(&mut self.engine);
+        self.sing_glide = SingGlide::Off;
+        self.apply_glide();
         self.n_keys = 0;
         if self.mode == MODE_SPEAK {
             self.engine.stop_speech();
@@ -1802,14 +1859,14 @@ pub fn preset_notes(i: usize) -> Option<([f32; STEPS], [f32; STEPS])> {
 
 /// CHIMERA's own defaults (the voice source's) and the neutral posture, in parameter order.
 fn defaults() -> [f32; p::COUNT] {
-    let s = chimera::voice::human_voice::DEFAULT_SOURCE;
+    let s = DEFAULT_SOURCE;
     let n = NEUTRAL;
     let mut d = [0.0f32; p::COUNT];
     d[p::GAIN] = 0.0;
     d[p::BREATH] = s.pressure as f32;
     d[p::PRESSED] = s.tension as f32;
     d[p::BRIGHT] = s.brightness as f32;
-    d[p::GLIDE] = s.glide as f32;
+    d[p::GLIDE] = SCORE_GLIDE as f32; // CHIMERA's plugin: the slide Sing always had
     d[p::BREATHY] = s.breathiness as f32;
     d[p::ROUGH] = s.roughness as f32;
     d[p::FRY] = s.fry as f32;
@@ -2226,7 +2283,20 @@ pub extern "C" fn cm_all_notes_off(h: *mut ChimeraMpc) {
     guarded(h, |e| e.stop_notes());
 }
 
-/// Pitch bend, -1..1 (the wheel's range is ±2 semitones).
+/// The wheel's bend range each way, 0..24 semitones (the plugin's Bend Range; 2 until it is set).
+/// Once a block. MPE note channels keep their own ±48.
+#[unsafe(no_mangle)]
+pub extern "C" fn cm_bend_range(h: *mut ChimeraMpc, semitones: f32) {
+    let r = if semitones.is_finite() { (semitones as f64).clamp(0.0, BEND_RANGE_MAX) } else { BEND_RANGE };
+    guarded(h, |e| {
+        if e.bend_range != r {
+            e.bend_range = r;
+            e.update_bend();
+        }
+    });
+}
+
+/// Pitch bend, -1..1 of the wheel's range (cm_bend_range).
 #[unsafe(no_mangle)]
 pub extern "C" fn cm_pitch_bend(h: *mut ChimeraMpc, bend: f32) {
     let b = if bend.is_finite() { bend.clamp(-1.0, 1.0) as f64 } else { 0.0 };

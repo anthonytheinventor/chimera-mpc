@@ -247,6 +247,8 @@ Type your own on the WORDS page (the chapter **Your own words**), or edit the fi
 
 Velocity sets the breath of each note: play softly for a gentle phrase and harder for a pushed one.
 
+To slide from note to note, turn up **Glide** and play the notes overlapping: press the next key before you let go of the last.
+
 ::: page SING
 epigraph: The voice while it sings, and the lyrics it sings.
 :::
@@ -523,7 +525,7 @@ CHIMERA MPC's standard voice runs the airway at the sample rate, with tone filte
 
 ## Setup switches
 
-The BODY page also holds the setup switches: **Whisper**, **Breathe**, **Restart** and **MPE**.
+The BODY page also holds the setup switches: **Whisper**, **Breathe**, **Restart** and **MPE**. **Bend Range** sets how far the pitch wheel bends.
 
 ## GPU Face
 
@@ -556,7 +558,7 @@ epigraph: A voice responds to how you play.
 | Control | What it does |
 |---|---|
 | **Velocity** | In Sing and Play, sets the breath: soft keys breathe gently, hard ones push harder and brighter. In Beatbox, how hard each hit is. |
-| **Pitch wheel** | Bends the voice ±2 semitones. |
+| **Pitch wheel** | Bends the voice up to **Bend Range** each way: 0 to 24 semitones, 2 by default. Set it on the BODY page. |
 | **Aftertouch** | Channel or key pressure breathes harder while you hold the note. |
 | **MPE** | With **MPE** on, MIDI channels 2 to 16 carry one note each, with its own bend (±48 semitones), pressure and slide (CC 74, which moves the brightness). |
 

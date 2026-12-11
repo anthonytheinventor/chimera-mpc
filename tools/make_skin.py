@@ -208,7 +208,7 @@ PAGES = [
     {"name": "WORDS", "fn": 4, "sub": 0, "left": "words", "main": ("SPEAK", "Speak"), "caption": "SAYS THE NEXT LINE"},
     {"name": "BODY", "fn": 5, "sub": 0, "right": "face", "sub_word": "MIDSAGITTAL", "credit": True, "body_chips": True,
      "groups": [("BODY", ["Body", "Female", "Child", "Gain"]), ("SETUP", ["MPE", "Restart", "Whisper", "Breathe"]),
-                ("SCREEN", ["GPU Face", "3D", "Turn", None]), ("", [None, None, None, None])]},
+                ("SCREEN", ["GPU Face", "3D", "Turn", None]), ("WHEEL", ["Bend Range", None, None, None])]},
 ]
 WORDS_ROW = ["Type Into", "Type Slot", "Speech Rate", "Start Line"]
 BIPOLAR = {"Larynx", "Tongue Root"}
@@ -219,7 +219,7 @@ PAD_STEPS = 117
 MOMENTARY = {"Speak"}      # back to off when the finger lifts: each tap acts once
 BODIES = ["MALE", "FEMALE", "CHILD", "BLEND"]
 BODY_CAPTIONS = ["ADULT MALE", "ADULT FEMALE", "CHILD", "BLEND"]
-UNITS = {"ct": "CENTS", "cmH2O": "CMH2O", "dB": "DB", "x": "X", "deg": "DEGREES"}
+UNITS = {"ct": "CENTS", "cmH2O": "CMH2O", "dB": "DB", "x": "X", "deg": "DEGREES", "st": "SEMITONES"}
 # cells shown only while other switches are on: name -> the switches (each a 2-choice parameter at 1)
 CELL_WHEN = {"3D": ["GPU Face"], "Turn": ["GPU Face", "3D"]}
 UNIT_OVERRIDE = {"Lyrics": "SLOT", "Text Slot": "SLOT", "Type Slot": "SLOT", "Start Syl": "SYLLABLE", "Start Line": "LINE"}
