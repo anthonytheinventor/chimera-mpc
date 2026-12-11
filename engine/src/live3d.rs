@@ -1265,6 +1265,17 @@ impl Anatomy3D {
         ]
     }
 
+    /// the camera in the head's own frame, this frame
+    pub fn eye(&self) -> [f64; 3] {
+        self.eye
+    }
+
+    /// a direction of the world in the head's own frame (the inverse of the nod and tilt: the transpose)
+    pub fn to_head(&self, d: [f64; 3]) -> [f64; 3] {
+        let m = &self.turn;
+        std::array::from_fn(|i| m[0][i] * d[0] + m[1][i] * d[1] + m[2][i] * d[2])
+    }
+
     /// The depth fog this frame (three.js linear fog, black): near, far as view depth (body cm).
     pub fn fog(&self) -> (f64, f64) {
         self.fog

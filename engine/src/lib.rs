@@ -1336,6 +1336,7 @@ impl ChimeraMpc {
         said.body = self.engine.voice().airway.body;
         said.has_word = false;
         said.sound_len = 0;
+        said.beat_step = self.engine.beat_step() as i32;
         match self.mode {
             MODE_SING => {
                 let text = self.sing_now.zip(self.sung_slot).and_then(|(i, slot)| self.syl_texts.get(slot).and_then(|t| t.get(i)));

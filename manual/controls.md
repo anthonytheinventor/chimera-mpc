@@ -332,8 +332,9 @@ range: Off, On
 
 ## 3D
 what: Swaps the flat head for CHIMERA's 3D head, as its web view draws it: the face, the tract and the folds in depth, the far side fading. **Turn** turns it.
+- The head moves with the voice: the chin rises on high notes and drops on low ones, the head sways on a long note and with the vibrato, and it nods in time while the beat plays.
 - The switch shows while GPU Face is on.
-- It takes about twice the CPU of the flat head: about 18% of one core on an MPC One+.
+- It takes about two and a half times the CPU of the flat head: about 23% of one core on an MPC One+.
 range: Off, On
 
 ## Turn

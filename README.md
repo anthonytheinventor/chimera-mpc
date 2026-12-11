@@ -252,12 +252,14 @@ show it, the switch goes off and the film strips come back. It is off by default
   <sub>The same note with GPU Face off, and with GPU Face and 3D on and Turn at 50°.</sub>
 </p>
 
-- **3D** (shown while GPU Face is on) swaps in CHIMERA's 3D head, as its web view draws it.
+- **3D** (shown while GPU Face is on) swaps in CHIMERA's 3D head, as its web view draws it. The
+  head moves with the voice: the chin rises on high notes, the head sways on long notes and with the
+  vibrato, and it nods in time while the beat plays.
 - **Turn** (shown while 3D is on) turns the 3D head: 0° is the side view, 90° faces you. A Q-Link
   turns it, and the MPC records it as automation.
 - GPU Face adds readouts beside the head: the formants F1 to F3, the note, and the word or syllable at
   the mouth. On PLAY it draws Tongue, Jaw, Lips and Soft Palate under the chin.
-- On an MPC One+, the flat head takes about 9% of one core while it draws, the 3D head about 18%.
+- On an MPC One+, the flat head takes about 9% of one core while it draws, the 3D head about 23%.
 - With several CHIMERA MPC instances, each draws its own head on its own page. Up to seven can have
   GPU Face on at once.
 

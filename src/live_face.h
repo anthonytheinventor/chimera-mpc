@@ -71,6 +71,7 @@ namespace lf {
 // Where the head sits (tools/make_skin.py: HEAD_BOX, FACE_SCALE, VIEW_X0, VIEW_Y1, FACE_LEFT). The
 // skin's canvas covers HEAD_BOX exactly, with a marker column on each side.
 constexpr int kBoxX = 682, kBoxY = 80, kBoxW = 584, kBoxH = 540;
+constexpr int kTopY = 110 + kBoxY;   // on the screen: MPC shows the skin's page under its own 110 px
 // MPC's Q-Link panel slides in from the right edge of the screen, its left edge near x 1025
 // (mpc-vst-tuner's layout notes). On a canvas row whose right marker it covers, GPU Face draws only
 // left of kQlinkX, so the panel stays exactly as MPC draws it.
@@ -864,6 +865,7 @@ public:
     void start(const LiveSnapHandle* snap)
     {
         std::lock_guard<std::mutex> lock(mu_);
+        logf("switch: on (thread %s)", running_.load() ? "there" : "new");
         paused_.store(false);
         failed_.store(false);
         // a tag for this instance's page; with every tag taken, GPU Face can't draw for it
@@ -888,6 +890,7 @@ public:
     {
         std::lock_guard<std::mutex> lock(mu_);
         const void* me = this;
+        logf("switch: off%s", failed_.load() ? " (gave up)" : "");
         owner().compare_exchange_strong(me, nullptr);
         paused_.store(true);
         failed_.store(false);   // handled (the switch went off): switching on again tries once more
@@ -1574,15 +1577,48 @@ private:
         pageRead_ = page;
     }
 
-    // the canvas found: the layer goes over it
-    bool adopt()
+    // The canvas where the skin puts it on the screen, by its left marker column: half its rows will
+    // do, so a notice of MPC's over some of them (recording, overdubbing) or a small window doesn't
+    // matter, just as it doesn't while the head is shown (planeUpdateMask).
+    bool findInPlace(const Surf& s)
     {
-        if (cw_ != kBoxW || ch_ != kBoxH) { logf("canvas: %dx%d, expected %dx%d: not drawing", cw_, ch_, kBoxW, kBoxH); return false; }
+        if (kBoxX < 1 || kBoxX + kBoxW >= s.lw || kTopY + kBoxH > s.lh) return false;
+        int n = 0;
+        for (int i = 0; i < kBoxH; ++i) n += near(*s.at(kBoxX - 1, kTopY + i) & 0xFFFFFF, i & 1 ? kMarkLB : kMarkLA);
+        if (n < kBoxH / 2) return false;
+        cx_ = kBoxX; cy_ = kTopY; cw_ = kBoxW; ch_ = kBoxH; phase_ = 1;
+        if (n < kBoxH) logf("canvas: %d of %d rows in sight", n, kBoxH);
+        return true;
+    }
+
+    // One look for the canvas on the screen, every half second until it is found: 'd' it is there and
+    // the layer goes over it, 'w' not yet (another page, or most of it covered), 'g' give up. A canvas
+    // of another size is given up only once kWrongLooks whole searches have all found it so: one look
+    // may catch it with something over it.
+    static constexpr int kWrongLooks = 5;
+    double lastFull_ = -1e9;
+    int wrong_ = 0;
+    char look(const Surf& s, double t)
+    {
+        if (findInPlace(s)) { wrong_ = 0; adopt(); return 'd'; }
+        // the whole screen is slow to read: at most every 30 s, every 2 s after a wrong size
+        const bool full = t - lastFull_ >= (wrong_ ? 2.0 : 30.0);
+        if (full) lastFull_ = t;
+        if (!findCanvas(s, full)) { if (full) wrong_ = 0; return 'w'; }
+        if (cw_ == kBoxW && ch_ == kBoxH) { wrong_ = 0; adopt(); return 'd'; }
+        logf("canvas: %dx%d at %d,%d, expected %dx%d", cw_, ch_, cx_, cy_, kBoxW, kBoxH);
+        if (cx_ == kBoxX && cw_ == kBoxW) return 'w';   // ours, with most of it covered
+        if (full && ++wrong_ >= kWrongLooks) { wrong_ = 0; return 'g'; }
+        return 'w';
+    }
+
+    // the canvas found: the layer goes over it
+    void adopt()
+    {
         for (int i = 0; i < nmaps_; ++i) { maps_[i].vis.clear(); maps_[i].visAt = -1; }
         dropSource(); srcTried_ = false;
         found_ = true; ++serial_;
         logf("canvas: at %d,%d size %dx%d (marker phase %d)", cx_, cy_, cw_, ch_, phase_);
-        return true;
     }
 
     // the static picture (again, when the GPU drawing follows a new body)
@@ -1648,7 +1684,7 @@ private:
             drawFrame(true);
             logf("thread: static picture built, %.1f ms", (cpu() - t0) * 1e3);
         }
-        double nextFrame = 0, lastScan = -1, lastFull = -1e9, statAt = now(), statCpu = cpu();
+        double nextFrame = 0, lastScan = -1, statAt = now(), statCpu = cpu();
 
         while (!quit_.load())
         {
@@ -1684,10 +1720,7 @@ private:
             {
                 if (t - lastScan < 0.5) continue;
                 lastScan = t;
-                // where the skin puts it, every half second; the whole screen at most every 30 s
-                const bool full = t - lastFull >= 30.0;
-                if (full) lastFull = t;
-                if (findCanvas(m->s, full) && !adopt()) giveUp("the canvas isn't the size GPU Face draws");
+                if (look(m->s, t) == 'g') giveUp("the canvas isn't the size GPU Face draws");
                 continue;
             }
             const bool due = t >= nextFrame;

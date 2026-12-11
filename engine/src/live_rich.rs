@@ -7,7 +7,8 @@
 //!   * the whole head, as the desktop frames it (facing left here, the readouts in front of it);
 //!   * the voice's own body (the tract scaled for female, child or a blend);
 //!   * the eye's lids and brow, blinks, the gaze wandering, the brow following the pitch, the eyes
-//!     closing on a long high note; the cheeks puffing with the air held behind the lips;
+//!     closing on a long high note; the cheeks puffing with the air held behind the lips; the 3D
+//!     head nodding, swaying and wobbling with the vibrato;
 //!   * the airway's cross-section lines lit by the sound pressure there (amber heat), airflow
 //!     streaks moving at the local particle speed, turbulence sparks at the noise source, and the
 //!     tongue, jaw and lips' afterglow;
@@ -148,11 +149,13 @@ pub struct Said {
     pub sound: [u8; SOUND_BYTES],
     pub sound_len: usize,
     pub body: HumanBody,
+    /// the beat step under the playhead, -1 while the beat is stopped
+    pub beat_step: i32,
 }
 
 impl Default for Said {
     fn default() -> Self {
-        Said { mode: 0, word: [0; WORD_BYTES], word_len: 0, word_key: 0, has_word: false, sound: [0; SOUND_BYTES], sound_len: 0, body: BODY_MALE }
+        Said { mode: 0, word: [0; WORD_BYTES], word_len: 0, word_key: 0, has_word: false, sound: [0; SOUND_BYTES], sound_len: 0, body: BODY_MALE, beat_step: -1 }
     }
 }
 
@@ -248,7 +251,7 @@ impl Rng {
 // ---- the face's expression (expression.ts) --------------------------------------------------------
 const CM_H2O: f64 = 980.665;
 
-/// A damped spring: it overshoots a little, which is what makes cheeks jiggle.
+/// A damped spring: it overshoots a little, which is what makes cheeks and heads jiggle.
 struct Spring {
     x: f64,
     v: f64,
@@ -277,8 +280,14 @@ struct Expression {
     lid: f64,
     /// extra gaze pitch (radians up): the eyes roll up on high notes
     look_up: f64,
+    /// the 3D head: chin up (+) or down, radians
+    nod: f64,
+    /// the 3D head: tilted towards its right shoulder (+), radians
+    tilt: f64,
     clock: f64,
     cheeks: Spring,
+    nod_spring: Spring,
+    tilt_spring: Spring,
     reference: f64,
     fast: f64,
     held: f64,
@@ -286,6 +295,7 @@ struct Expression {
     next_blink: f64,
     blink_at: f64,
     second_blink: bool,
+    last_step: i32,
 }
 
 impl Expression {
@@ -295,8 +305,12 @@ impl Expression {
             brow: 0.0,
             lid: 0.0,
             look_up: 0.0,
+            nod: 0.0,
+            tilt: 0.0,
             clock: 0.0,
             cheeks: Spring { x: 0.0, v: 0.0, hz: 6.5, damping: 0.32 },
+            nod_spring: Spring { x: 0.0, v: 0.0, hz: 2.4, damping: 0.42 },
+            tilt_spring: Spring { x: 0.0, v: 0.0, hz: 3.2, damping: 0.3 },
             reference: f64::NAN,
             fast: f64::NAN,
             held: 0.0,
@@ -304,11 +318,12 @@ impl Expression {
             next_blink: 1.5 + rng.next() * 2.0,
             blink_at: -1.0,
             second_blink: false,
+            last_step: -1,
         }
     }
 
-    /// dt: the real time since the last update (s)
-    fn update(&mut self, t: Option<&Tele>, dt: f64, rng: &mut Rng) {
+    /// `step`: the beat step under the playhead (-1 stopped); dt: the real time since the last update (s)
+    fn update(&mut self, t: Option<&Tele>, step: i32, dt: f64, rng: &mut Rng) {
         self.clock += dt;
         // (the voice runs limiter::HEADROOM lower than CHIMERA's own; the plugin's limiter makes it up)
         let voiced = t.is_some_and(|t| t.voicing > 0.45 && t.gate > 0.3 && t.f0 > 30.0 && t.out_rms > 0.004 * crate::limiter::HEADROOM);
@@ -316,7 +331,7 @@ impl Expression {
         let puff_to = t.map_or(0.0, |t| smooth(1.5, 7.0, mouth_pressure(t)));
         self.puff = self.cheeks.step(puff_to, dt).clamp(-0.35, 1.25);
         // brows follow the pitch above or below where it has been lately
-        let mut dev = 0.0;
+        let (mut dev, mut wobble) = (0.0, 0.0);
         if voiced {
             let l = t.unwrap().f0.log2();
             if !self.reference.is_finite() || (12.0 * (l - self.reference)).abs() > 14.0 {
@@ -331,6 +346,7 @@ impl Expression {
             self.fast = follow(self.fast, l, 0.35, dt);
             self.held += dt;
             dev = 12.0 * (l - self.reference);
+            wobble = 12.0 * (l - self.fast);
         } else {
             self.held = 0.0;
         }
@@ -348,6 +364,19 @@ impl Expression {
         let b = (self.clock - self.blink_at) / 0.17;
         let blink = if self.blink_at >= 0.0 && b < 1.0 { (std::f64::consts::PI * b).sin().max(0.0).powf(0.7) } else { 0.0 };
         self.lid = blink.max(self.hold);
+        // the 3D head: chin up for high notes, a nod on the beat, a sway on a long note, the
+        // vibrato's wobble. A nod for each beat (four steps) the sequencer passed since the last
+        // frame, the bar's first the hardest; a frame that skips the beat's own step still nods once
+        if step >= 0 && self.last_step >= 0 && step != self.last_step {
+            let wrapped = step < self.last_step;
+            if wrapped || step / 4 != self.last_step / 4 {
+                self.nod_spring.v -= if wrapped || step / 16 != self.last_step / 16 { 1.3 } else { 0.8 };
+            }
+        }
+        self.last_step = step;
+        self.nod = self.nod_spring.step(0.13 * self.brow, dt);
+        let sway = smooth(0.6, 2.0, self.held) * 0.07 * (self.clock * 1.7).sin();
+        self.tilt = self.tilt_spring.step(sway + 0.05 * wobble.clamp(-1.5, 1.5), dt);
     }
 }
 
@@ -830,7 +859,7 @@ impl Live {
         r.turn = turn;
         let tele = if r.have_tele { Some(r.tele) } else { None };
         let rng = &mut r.rng;
-        r.face.update(tele.as_ref(), elapsed, rng);
+        r.face.update(tele.as_ref(), r.said.beat_step, elapsed, rng);
         let clock = r.clock;
         let dt = r.dt;
         r.gaze.update(clock, dt, &mut r.rng);
@@ -1034,7 +1063,7 @@ impl Live {
         // Turn 0: the 2D view's side, the face to the left; 90: the face toward the screen
         let az = std::f64::consts::PI - (r.turn as f64).clamp(-180.0, 180.0).to_radians();
         let cam = Camera3 { eye: Anatomy3D::eye_at(target, d, az, 0.2), target };
-        let face = Face3 { puff: r.face.puff, brow: r.face.brow, lid: r.face.lid, look_up: r.face.look_up, nod: 0.0, tilt: 0.0 };
+        let face = Face3 { puff: r.face.puff, brow: r.face.brow, lid: r.face.lid, look_up: r.face.look_up, nod: r.face.nod, tilt: r.face.tilt };
         let gaze = Gaze3 { pitch: r.gaze.pitch, yaw: r.gaze.yaw };
         let tele = if r.have_tele { Some(r.tele) } else { None };
         let mut lines = std::mem::replace(&mut r.lines3, Lines3::new());
@@ -1052,18 +1081,13 @@ impl Live {
         let right = norm(cross(fw, [0.0, 1.0, 0.0]));
         let up = cross(right, fw);
         let half = (FOV_DEG.to_radians() / 2.0).tan();
-        // a world point -> px, and its depth along the view (for the fog)
-        let project_d = |w: [f64; 3]| -> (f32, f32, f64) {
+        // a world point -> px
+        let project = |w: [f64; 3]| -> (f32, f32) {
             let rel = sub(w, cam.eye);
-            let depth = dot(rel, fw);
-            let z = depth.max(1e-3);
+            let z = dot(rel, fw).max(1e-3);
             let nx = dot(rel, right) / (z * half * aspect);
             let ny = dot(rel, up) / (z * half);
-            ((rx0 + (nx + 1.0) / 2.0 * rw) as f32, (ry0 + (1.0 - ny) / 2.0 * rh) as f32, depth)
-        };
-        let project = |w: [f64; 3]| -> (f32, f32) {
-            let (x, y, _) = project_d(w);
-            (x, y)
+            ((rx0 + (nx + 1.0) / 2.0 * rw) as f32, (ry0 + (1.0 - ny) / 2.0 * rh) as f32)
         };
         // the depth fog (live3d.rs fog_at, from the depth computed with the projection)
         let (fog_near, fog_far) = r.head3d.fog();
@@ -1071,10 +1095,11 @@ impl Live {
             let t = ((depth - fog_near) / (fog_far - fog_near)).clamp(0.0, 1.0);
             (1.0 - t * t * (3.0 - 2.0 * t)) as f32
         };
-        // the same projection in f32 for a level head (no nod, no tilt): its frame is the world's
-        let level = face.nod == 0.0 && face.tilt == 0.0;
+        // the same projection in f32 for the lines, which are in the head's own frame: the camera as
+        // the head sees it (turned back by the nod and the tilt) in place of every point turned
+        let (eye_h, fw_h, right_h, up_h) = (r.head3d.eye(), r.head3d.to_head(fw), r.head3d.to_head(right), r.head3d.to_head(up));
         let f32v = |p: [f64; 3]| [p[0] as f32, p[1] as f32, p[2] as f32];
-        let (eye32, fw32, right32, up32) = (f32v(cam.eye), f32v(fw), f32v(right), f32v(up));
+        let (eye32, fw32, right32, up32) = (f32v(eye_h), f32v(fw_h), f32v(right_h), f32v(up_h));
         let (sx, sy) = ((1.0 / (half * aspect)) as f32, (1.0 / half) as f32);
         let (ox, oy, hw, hh) = (rx0 as f32, ry0 as f32, (rw / 2.0) as f32, (rh / 2.0) as f32);
         // to 1/16 px and opacities to 1/256, as emit_px: what eases forever stops changing the picture
@@ -1091,20 +1116,14 @@ impl Live {
             self.pts.reserve(2 * pts.len());
             self.alphas.reserve(pts.len());
             for (p, al) in pts.iter().zip(lines.alphas(l)) {
-                // the head is not nodding or tilting: its frame is the world's, projected in f32
-                let (x, y, depth) = if level {
-                    let rel = [p[0] - eye32[0], p[1] - eye32[1], p[2] - eye32[2]];
-                    let depth = rel[0] * fw32[0] + rel[1] * fw32[1] + rel[2] * fw32[2];
-                    let iz = 1.0 / depth.max(1e-3);
-                    let nx = (rel[0] * right32[0] + rel[1] * right32[1] + rel[2] * right32[2]) * iz * sx;
-                    let ny = (rel[0] * up32[0] + rel[1] * up32[1] + rel[2] * up32[2]) * iz * sy;
-                    (ox + (nx + 1.0) * hw, oy + (1.0 - ny) * hh, depth as f64)
-                } else {
-                    project_d(r.head3d.to_world(*p))
-                };
-                self.pts.push(q(x));
-                self.pts.push(q(y));
-                self.alphas.push(((al * fog(depth) * 256.0 + 0.5) as i32) as f32 / 256.0);
+                let rel = [p[0] - eye32[0], p[1] - eye32[1], p[2] - eye32[2]];
+                let depth = rel[0] * fw32[0] + rel[1] * fw32[1] + rel[2] * fw32[2];
+                let iz = 1.0 / depth.max(1e-3);
+                let nx = (rel[0] * right32[0] + rel[1] * right32[1] + rel[2] * right32[2]) * iz * sx;
+                let ny = (rel[0] * up32[0] + rel[1] * up32[1] + rel[2] * up32[2]) * iz * sy;
+                self.pts.push(q(ox + (nx + 1.0) * hw));
+                self.pts.push(q(oy + (1.0 - ny) * hh));
+                self.alphas.push(((al * fog(depth as f64) * 256.0 + 0.5) as i32) as f32 / 256.0);
             }
             let (cr, cg, cb) = l.rgb;
             self.cmds.push(Cmd { kind: if l.hot { HOT } else { LINE }, closed: l.closed as u8, r: cr, g: cg, b: cb, pad: [POINT_ALPHA, 0, 0], width: l.width, o0: 1.0, o1: 1.0, first: first as u32, count: l.count });
@@ -1629,3 +1648,74 @@ fn slots(mode: i32, a: &HumanArtic, f: &HumanFrame, formants: &[f64], body_name:
     }
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The nod, tilt and brow against CHIMERA's expression.ts on the same 240 frames: a low note, a
+    /// high one held long with vibrato, a step down, silence, then a 32-step beat that wraps.
+    #[test]
+    fn the_head_moves_as_the_web_views() {
+        // every 12th frame of expression.ts (nod, tilt, brow)
+        #[rustfmt::skip]
+        const WEB: [[f64; 3]; 20] = [[0.000000000, 0.000343266, 0.000000000],
+         [0.000000000, 0.029100770, 0.000000000],
+         [0.128990727, 0.002171713, 0.941183528],
+         [0.129922947, -0.014482729, 0.999796532],
+         [0.130000476, -0.037448725, 0.999999296],
+         [0.129999990, 0.032176730, 0.999999997],
+         [0.130000000, 0.050624926, 1.000000000],
+         [0.122578298, 0.016802710, 0.960933504],
+         [0.112309624, -0.043736068, 0.877762945],
+         [-0.085720394, 0.001945234, -0.683328219],
+         [-0.091032973, -0.002157636, -0.699942326],
+         [-0.090999538, 0.063855129, -0.699999800],
+         [-0.044096129, 0.008420380, -0.328824691],
+         [-0.027396121, 0.000072226, -0.072559988],
+         [0.004371695, -0.000000136, -0.016011425],
+         [0.004397157, -0.000000002, -0.003861595],
+         [-0.001270847, -0.000000000, -0.000852118],
+         [-0.025753081, -0.000000000, -0.000188032],
+         [-0.011531399, -0.000000000, -0.000041492],
+         [0.003822172, -0.000000000, -0.000010007]];
+        let mut rng = Rng(1);
+        let mut e = Expression::new(&mut rng);
+        for i in 0..240usize {
+            let t = i as f64 * 0.05;
+            let on = t < 7.5;
+            let f0 = if t < 1.5 {
+                110.0
+            } else if t < 5.5 {
+                220.0 * 2f64.powf(0.5 * (2.0 * std::f64::consts::PI * 5.3 * t).sin() / 12.0 * if t > 2.5 { 1.0 } else { 0.0 })
+            } else {
+                98.0
+            };
+            let step = if t < 8.0 { -1 } else { (((t - 8.0) / 0.125 + 22.0).floor() as i32) % 32 };
+            let (voicing, out_rms) = if on { (1.0, 0.1) } else { (0.0, 0.0) };
+            let tele = Tele { f0, voicing, gate: voicing, out_rms, n_ph: 20, n_or: 24, ..Default::default() };
+            e.update(Some(&tele), step, if i % 7 == 3 { 0.09 } else { 0.05 }, &mut rng);
+            if i % 12 == 11 {
+                for (a, b) in [e.nod, e.tilt, e.brow].iter().zip(WEB[i / 12]) {
+                    assert!((a - b).abs() < 1e-8, "frame {i}: {a} for {b}");
+                }
+            }
+        }
+    }
+
+    /// The head comes back to rest, so a silent voice's picture stops changing.
+    #[test]
+    fn the_head_settles_in_silence() {
+        let mut rng = Rng(1);
+        let mut e = Expression::new(&mut rng);
+        let tele = |on: f64, f0| Tele { f0, voicing: on, gate: on, out_rms: 0.1 * on, n_ph: 20, n_or: 24, ..Default::default() };
+        for i in 0..60 {
+            e.update(Some(&tele(1.0, if i < 10 { 110.0 } else { 220.0 })), i / 3, 0.05, &mut rng);
+        }
+        assert!(e.nod.abs() > 0.02);
+        for _ in 0..120 {
+            e.update(Some(&tele(0.0, 0.0)), -1, 0.05, &mut rng);
+        }
+        assert!(e.nod.abs() < 1e-5 && e.tilt.abs() < 1e-5, "{} {}", e.nod, e.tilt);
+    }
+}
