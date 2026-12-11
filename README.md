@@ -357,6 +357,7 @@ holds back what it plays and reports no latency.
 
 | Version | MPC | MPC OS | Date |
 |---|---|---|---|
+| 1.2.0 | MPC One+ | 3.10.1.12 | 2026-12-11 |
 | 1.1.0 | MPC One+ | 3.10.1.12 | 2026-12-05 |
 | 1.0.0 | MPC One+ | 3.10.1.12 | 2026-11-28 |
 
