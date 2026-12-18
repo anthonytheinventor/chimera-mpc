@@ -1993,6 +1993,77 @@ fn the_wheel_follows_bend_range_and_not_glide() {
     }
 }
 
+/// MPE as the MPC sets it up: the zone, the number of note channels, the bend range, Press and Slide.
+#[test]
+fn mpe_follows_its_zone_channels_and_bend_range() {
+    let mut r = Rig::new();
+    r.set(p::MODE, 1.0);
+    r.set(p::VIBRATO, 0.0);
+    r.set(p::MPE, 1.0);
+    cm_mpe(r.h, 1, 5, 24.0, 1, 1); // the upper zone: main channel 16, note channels 11 to 15
+    r.render(0.05);
+    let heard = |r: &mut Rig| {
+        r.render(0.8);
+        let a = r.out.len();
+        r.render(0.4);
+        pitch_of(&r.out[a..])
+    };
+    let bend = |r: &Rig, ch: i32, of: f64| {
+        let v = (8192.0 + 8191.0 * of) as i32;
+        cm_midi(r.h, 0xE0 | ch, v & 127, v >> 7);
+    };
+    let semis = |a: f64, b: f64| 12.0 * (b / a).log2();
+    cm_midi(r.h, 0x9A, 57, 100); // channel 11, a note channel
+    let plain = heard(&mut r);
+    bend(&r, 10, 0.5); // half of 24
+    let note = heard(&mut r);
+    assert!((semis(plain, note) - 12.0).abs() < 0.3, "its channel's bend: {:.2}", semis(plain, note));
+    cm_mpe(r.h, 1, 5, 12.0, 1, 1); // another range is heard on the held note
+    let narrower = heard(&mut r);
+    assert!((semis(plain, narrower) - 6.0).abs() < 0.3, "a 12 semitone range: {:.2}", semis(plain, narrower));
+    bend(&r, 10, 0.0);
+    bend(&r, 0, 1.0); // channel 1 is outside this zone
+    let outside = heard(&mut r);
+    assert!(semis(plain, outside).abs() < 0.1, "channel 1 bent it: {:.2}", semis(plain, outside));
+    bend(&r, 15, 1.0); // the main channel is the wheel: Bend Range, 2 semitones
+    let main = heard(&mut r);
+    assert!((semis(plain, main) - 2.0).abs() < 0.1, "the main channel: {:.2}", semis(plain, main));
+    bend(&r, 15, 0.0);
+    cm_midi(r.h, 0x8A, 57, 0);
+    // a note on a channel past the zone's five has no bend of its own
+    cm_midi(r.h, 0x99, 57, 100);
+    bend(&r, 9, 1.0);
+    let past = heard(&mut r);
+    assert!(semis(plain, past).abs() < 0.1, "channel 10 bent it: {:.2}", semis(plain, past));
+    cm_midi(r.h, 0x89, 57, 0);
+}
+
+#[test]
+fn mpe_press_and_slide_can_be_switched_off() {
+    // a held note with its pressure and slide moved: the same samples as one left alone, or not
+    let run = |press: i32, slide: i32, messages: &[(i32, i32, i32)]| {
+        let mut r = Rig::new();
+        r.set(p::MODE, 1.0);
+        r.set(p::MPE, 1.0);
+        cm_mpe(r.h, 0, 15, 48.0, press, slide);
+        r.render(0.05);
+        cm_midi(r.h, 0x91, 57, 100);
+        r.render(0.3);
+        for &(s, a, b) in messages {
+            cm_midi(r.h, s, a, b);
+        }
+        r.render(0.5);
+        r.out.clone()
+    };
+    let (press, main_press, slide) = ((0xD1, 127, 0), (0xD0, 127, 0), (0xB1, 74, 127));
+    let still = run(1, 1, &[]);
+    for (name, m) in [("pressure", press), ("the main channel's pressure", main_press), ("slide", slide)] {
+        assert!(run(1, 1, &[m]) != still, "{name} does nothing");
+    }
+    assert!(run(0, 1, &[press, main_press]) == still, "pressure moves the voice with Press off");
+    assert!(run(1, 0, &[slide]) == still, "slide moves the voice with Slide off");
+}
+
 #[test]
 fn an_extreme_bend_leaves_no_silence() {
     let mut r = Rig::new();
@@ -2087,4 +2158,89 @@ fn a_slide_let_go_carries_on_in_the_tail_until_the_notes_are_stopped() {
     let (let_go, stopped) = (tail(false), tail(true));
     assert!(let_go > 0.2 && let_go < 2.5, "a key let go: the slide ends at its own Glide: {let_go:.2} semitones");
     assert!(stopped > 4.0, "the notes stopped: Glide is over: {stopped:.2} semitones");
+}
+
+/// Hit a pad for a moment: the square it lit.
+fn hit(r: &mut Rig, note: i32) -> i32 {
+    cm_note_on(r.h, note, 100);
+    r.render(0.02);
+    cm_note_off(r.h, note);
+    let mut lit = [0i32; 2];
+    cm_step_lit(r.h, lit.as_mut_ptr());
+    lit[0]
+}
+
+fn pad_state(r: &Rig) -> [i32; 3] {
+    let mut s = [0i32; 3];
+    cm_pad_state(r.h, s.as_mut_ptr());
+    s
+}
+
+#[test]
+fn auto_plays_a_new_tracks_pads_as_they_are() {
+    // NOTES, C Major, pad bank C: what the MPC gives a new plugin track
+    let notes = [72, 74, 76, 77, 79, 81, 83, 84, 86, 88, 89, 91, 93, 95, 96, 98];
+    let mut r = beatbox_rig(&[(0, 1.0)]);
+    let first = pad_state(&r)[1];
+    cm_pad_layout(r.h, PADS_AUTO, first);
+    let (lit, _, level, _) = tap(&mut r, 72, 0.4);
+    assert_eq!(lit, 1);
+    assert!(level > 0.003, "square 1's kick: {level}");
+    for (i, &n) in notes.iter().enumerate().rev() {
+        assert_eq!(hit(&mut r, n), i as i32 + 1, "note {n}");
+    }
+    // CHROMATIC instead: its first black key settles it, and the window found goes with the project
+    cm_pad_layout(r.h, PADS_AUTO, first);
+    for i in 0..16 {
+        assert_eq!(hit(&mut r, 48 + i), i + 1);
+    }
+    let found = pad_state(&r);
+    assert_ne!(found[1], first);
+    let again = beatbox_rig(&[(0, 1.0)]);
+    cm_pad_layout(again.h, PADS_AUTO, found[1]);
+    assert_eq!(pad_state(&again)[1], found[1]);
+    // what the engine found comes back from the plugin: nothing starts over
+    cm_pad_layout(r.h, PADS_AUTO, found[1]);
+    assert_eq!(pad_state(&r), found);
+}
+
+#[test]
+fn learn_4_finds_the_rest_and_learn_all_takes_over_when_it_cannot() {
+    let mut r = beatbox_rig(&[(0, 1.0)]);
+    let mut map = [0i32; 16];
+    let mut out = [0i32; 18];
+    // A Natural Minor from 45
+    let minor = [45, 47, 48, 50, 52, 53, 55, 57, 59, 60, 62, 64, 65, 67, 69, 71];
+    cm_pad_layout(r.h, PADS_LEARN_4, 72);
+    for i in 0..4 {
+        cm_pad_learn(r.h, out.as_mut_ptr());
+        assert_eq!(out[0], i, "the next pad to hit");
+        assert_eq!(hit(&mut r, minor[i as usize]), i + 1);
+    }
+    cm_pad_learn(r.h, out.as_mut_ptr());
+    assert_eq!(out[0], -1, "learned");
+    let s = pad_state(&r);
+    assert_eq!((s[0], s[2]), (PADS_FROM_4, 1));
+    cm_pad_fit(r.h, map.as_mut_ptr());
+    assert_eq!(map, minor);
+    // the plugin passes it back, and every pad plays its square
+    cm_pad_map(r.h, map.as_ptr());
+    cm_pad_layout(r.h, PADS_FROM_4, 72);
+    for (i, &n) in minor.iter().enumerate() {
+        assert_eq!(hit(&mut r, n), i as i32 + 1);
+    }
+    assert_eq!(pad_state(&r)[2], 1, "nothing to correct");
+    // a Dorian track begins like Natural Minor: pad 6 (its raised sixth) corrects the rest
+    assert_eq!(hit(&mut r, 54), 6);
+    assert_eq!(pad_state(&r)[2], 2);
+    // a hand-made map: no layout, so all 16 are learned in the same go
+    let odd = [36, 50, 41, 60, 37, 39, 70, 71, 72, 80, 81, 90, 20, 21, 22, 23];
+    cm_pad_layout(r.h, PADS_LEARN_4, 72);
+    for (i, &n) in odd.iter().enumerate() {
+        assert_eq!(hit(&mut r, n), i as i32 + 1);
+    }
+    cm_pad_learn(r.h, out.as_mut_ptr());
+    assert_eq!(out[0], 16);
+    assert_eq!(&out[2..18], &odd);
+    assert_eq!(pad_state(&r)[0], PADS_LEARN_4, "the plugin makes it Custom");
 }

@@ -133,7 +133,8 @@ def main():
     B = sdk.Builder
     B.build_arm = with_engine(B.build_arm, lambda target, *rest: target)
     B.build_native = with_engine(B.build_native, lambda *rest: "native")
-    B.build_desktop = with_engine(B.build_desktop, lambda *rest: "native")
+    desktop = "build_desktop_libs" if hasattr(B, "build_desktop_libs") else "build_desktop"   # renamed in SDK 1.2
+    setattr(B, desktop, with_engine(getattr(B, desktop), lambda *rest: "native"))
     project = HERE
     return sdk.main([project] + sys.argv[1:])
 

@@ -120,12 +120,11 @@ The Open MPC Plugin Manager installs CHIMERA MPC too, from the `armv7`, `aarch64
 Right after loading, while the pronunciation dictionary loads, a note sings "ah". The words start a moment later.
 :::
 
-## Set up the pads for Beatbox
+## Play the pads in Beatbox
 
-In Beatbox the MPC's pads 1 to 16 each play one square of the beat. CHIMERA MPC expects the pads to send notes 36 to 51, the MPC's **Chromatic C1** layout. Pick one of two ways:
+In Beatbox the MPC's pads 1 to 16 each play one square of the beat. On a new track, just hit them: CHIMERA MPC works out which pad is which from the notes they send.
 
-- **Set the track's pads to Chromatic C1.** Open the track's Pad Perform (Shift + 16 Level on an MPC One or Live), set Type to Custom and pick the Chromatic C1 preset, on pad bank A.
-- **Keep your pads as they are.** On the BEATBOX page, tap **LEARN ALL 16** and hit pads 1 to 16 in turn. CHIMERA MPC learns each pad's note.
+If you set the track's pads to another key or scale, tap **LEARN 4** on the BEATBOX page and hit pads 1 to 4 in turn. CHIMERA MPC fills in the rest.
 
 ::: chapter
 id: air
@@ -183,7 +182,7 @@ The pages sit under the MPC's function keys, as tabs. Press a key to open its pa
 | **KIT** | the beat's settings, the hum voice and ten pads to tap |
 | **NOTES** | each square's hum note and accent |
 | **WORDS** | the touch-screen keyboard for your own lyrics and lines |
-| **BODY** | the body and the setup switches |
+| **BODY** | the body and the setup switches; press again for the MPE settings |
 
 ## The top bar
 
@@ -396,16 +395,17 @@ The squares on the BEATBOX page sit as the MPC's pads do, and each pad plays the
 
 [[pads]]
 
-- **Pad 1 Note** sets the note pad 1 sends (36, C1, to start); pads 2 to 16 follow a semitone apart. **Classic** picks the classic MPC layout.
-- **LEARN PAD 1** learns pad 1's note: quick for any chromatic layout.
-- **LEARN ALL 16** learns all sixteen pads, one at a time: it works with any layout.
+- **AUTO** (the default) works out which pad is which as you play. It knows the MPC's C major, chromatic and classic layouts on every pad bank. After you change the layout or bank, it follows within a few hits, and the project keeps what it heard.
+- **LEARN 4** learns another key or scale: tap it, then hit pads 1 to 4 in turn. Those four name the MPC's scale, and CHIMERA MPC fills in the other twelve pads. If no scale of the MPC's starts that way, keep going to pad 16.
+- **LEARN ALL 16** learns all sixteen pads, one at a time: use it for a pad layout of your own.
+- **PADS** shows the layout the squares play by now.
 - **LAST NOTE** shows the note last played, so one tap on a pad shows what it sends.
 
-If the pads light the wrong squares, LEARN ALL 16 fixes it.
+To set the layout by hand, turn **Pad 1 Note** on the KIT page: the note pad 1 sends, with pads 2 to 16 a semitone apart. It takes over from AUTO.
 
 ## Other keys
 
-Keys other than the pads' sixteen notes play too:
+With AUTO on, every note is a pad. With the other layouts (LEARN 4, LEARN ALL 16 and Pad 1 Note), the keys that aren't one of the pads' sixteen notes play too:
 
 | Keys | Sound |
 |---|---|
@@ -420,7 +420,7 @@ Keys other than the pads' sixteen notes play too:
 | 49, 52, 55, 57 (the crashes) | Crash |
 | 60 (C3) and up | Hum, two octaves lower |
 
-These follow General MIDI's drum map, so a drum pattern you wrote for any GM kit plays on the mouth. The pads' sixteen notes come first: a key that is one of them plays its square.
+These follow General MIDI's drum map, so a drum pattern you wrote for any GM kit plays on the mouth: set **Pad Layout** to **Pad 1 Note** on the KIT page for it. The pads' sixteen notes come first: a key that is one of them plays its square.
 
 ## Hum notes and accents
 
@@ -525,7 +525,7 @@ CHIMERA MPC's standard voice runs the airway at the sample rate, with tone filte
 
 ## Setup switches
 
-The BODY page also holds the setup switches: **Whisper**, **Breathe**, **Restart** and **MPE**. **Bend Range** sets how far the pitch wheel bends.
+The BODY page also holds the setup switches: **Whisper**, **Breathe** and **Restart**. **Bend Range** sets how far the pitch wheel bends. The **MPE** button opens the MPE settings; the chapter **Playing it** covers them.
 
 ## GPU Face
 
@@ -560,7 +560,27 @@ epigraph: A voice responds to how you play.
 | **Velocity** | In Sing and Play, sets the breath: soft keys breathe gently, hard ones push harder and brighter. In Beatbox, how hard each hit is. |
 | **Pitch wheel** | Bends the voice up to **Bend Range** each way: 0 to 24 semitones, 2 by default. Set it on the BODY page. |
 | **Aftertouch** | Channel or key pressure breathes harder while you hold the note. |
-| **MPE** | With **MPE** on, MIDI channels 2 to 16 carry one note each, with its own bend (±48 semitones), pressure and slide (CC 74, which moves the brightness). |
+| **MPE** | With **MPE On** on the MPE page, each note has its own bend, pressure and slide (CC 74, which moves the brightness). See **MPE** below. |
+
+## MPE
+
+MPE gives each note its own bend, pressure and slide, from an MPE controller or the MPC's pads. CHIMERA sings one note at a time, so MPE lets your finger shape the voice while it sounds.
+
+MPC software with MPE support for plugins sets CHIMERA MPC up for you: when you add it to a track, it takes the track's MPE settings. If you change the track's settings later, or you want to set MPE yourself, tap the **MPE** button on the BODY page, or press BODY's function key again.
+
+[[screenshot MPE | The MPE page, with MPE on.]]
+
+| Setting | What it does |
+|---|---|
+| **MPE On** | Turns MPE on. The lamp on the **MPE** button lights while it is on. |
+| **Zone** | **Lower Zone**: the main channel is 1, and the notes use channels from 2 up. **Upper Zone**: the main channel is 16, and the notes use channels from 15 down. |
+| **Channels** | How many channels the notes use, 1 to 15. |
+| **Bend Range** | How far a note's own bend reaches each way, 0 to 96 semitones. Match it to the track or the controller. |
+| **Press** | Pressure breathes harder. |
+| **Slide** | Slide moves the brightness. |
+| **Param Lock** | Keeps the settings beside it when you load a preset. |
+
+The pitch wheel on the main channel still bends by the **Bend Range** on the BODY page.
 
 ## On the beat
 
@@ -613,7 +633,7 @@ epigraph: The common surprises, and what to do about them.
 The pronunciation dictionary takes a moment to load after the plugin opens. The words start right after.
 
 ### The pads play the wrong squares in Beatbox.
-Your pads send different notes from the ones CHIMERA MPC expects. Tap **LEARN ALL 16** on the BEATBOX page and hit pads 1 to 16 in turn, or set the track's pads to Chromatic C1 (the chapter **Quick start**).
+Tap **AUTO** on the BEATBOX page and hit a few pads. If the track's pads play another key or scale, tap **LEARN 4** and hit pads 1 to 4 in turn. For a pad layout of your own, tap **LEARN ALL 16** and hit pads 1 to 16 in turn.
 
 ### Pad hits feel a little late.
 A mouth sound needs 100 to 174 ms to get ready before its hit, so a pad or drum key sounds that long after you strike it. Beatbox's own beat gets ready ahead of time and lands on the beat. For recorded pad parts, move the notes a little earlier.

@@ -202,20 +202,22 @@ PAGES = [
     {"name": "KIT", "fn": 3, "sub": 1, "mode": 3, "right": "pads",
      "chips": [("MIC FX", "Mic FX", 96), ("FOLLOW", "Follow Host", 104), ("WHISPER", "Whisper", 116)], "main": ("PLAY BEAT", "Play Beat"),
      "groups": [("BEAT", ["Beat", "Tempo", "Swing", "Mic FX"]), ("HUM VOICE", ["Breath", "Pressed", "Bright", "Glide"]),
-                ("TRANSPORT", ["Follow Host", "Play Beat", "Gain", "Pad 1 Note"]), ("", [None, None, None, None])]},
+                ("TRANSPORT", ["Follow Host", "Play Beat", "Gain", None]), ("PADS", ["Pad Layout", "Pad 1 Note", None, None])]},
     {"name": "NOTES", "fn": 3, "sub": 2, "mode": 3, "right": "face", "sub_word": "HUM NOTES", "left": "notes", "preview": "hum bass",
      "chips": [("MIC FX", "Mic FX", 96), ("FOLLOW", "Follow Host", 104), ("WHISPER", "Whisper", 116)], "main": ("PLAY BEAT", "Play Beat")},
     {"name": "WORDS", "fn": 4, "sub": 0, "left": "words", "main": ("SPEAK", "Speak"), "caption": "SAYS THE NEXT LINE"},
     {"name": "BODY", "fn": 5, "sub": 0, "right": "face", "sub_word": "MIDSAGITTAL", "credit": True, "body_chips": True,
-     "groups": [("BODY", ["Body", "Female", "Child", "Gain"]), ("SETUP", ["MPE", "Restart", "Whisper", "Breathe"]),
+     # (SETUP's first place is the SDK's MPE button's: mpe_ui.json)
+     "groups": [("BODY", ["Body", "Female", "Child", "Gain"]), ("SETUP", [None, "Restart", "Whisper", "Breathe"]),
                 ("SCREEN", ["GPU Face", "3D", "Turn", None]), ("WHEEL", ["Bend Range", None, None, None])]},
 ]
 WORDS_ROW = ["Type Into", "Type Slot", "Speech Rate", "Start Line"]
 BIPOLAR = {"Larynx", "Tongue Root"}
-# Pad 1 Note's steps (src/CHIMERAMPC.cpp): notes 0..112, Classic, Learn, Custom, Learn All
-PAD_LEARN = 114
+# Pad 1 Note's steps (src/CHIMERAMPC.cpp): notes 0..112, Classic, Learn, Custom, Learn All; and
+# Pad Layout's: Pad 1 Note, Auto, Learn 4, Learned
 PAD_LEARN_ALL = 116
 PAD_STEPS = 117
+PADS_AUTO, PADS_LEARN_4, PADS_LEARNED, PADS_STEPS = 1, 2, 3, 4
 MOMENTARY = {"Speak"}      # back to off when the finger lifts: each tap acts once
 BODIES = ["MALE", "FEMALE", "CHILD", "BLEND"]
 BODY_CAPTIONS = ["ADULT MALE", "ADULT FEMALE", "CHILD", "BLEND"]
@@ -918,9 +920,12 @@ def keycap_files(name, w, h, color, o_off=0.8, label=None, label_px=20):
     return names
 
 
-def frame_file(color):
-    """a 2 x 2 PNG of one color, stretched by an Image to draw a frame edge (design.md B.9)"""
-    return put("px_%02x%02x%02x.png" % color, Image.new("RGBA", (2, 2), color + (255,)))
+def line_entry(name, color, x, y, w, h):
+    """a frame's edge or a rule (design.md B.9): a picture of exactly its size, because the MPC draws
+    a Regular image at its own size and never stretches it"""
+    x, y, w, h = (int(round(v)) for v in (x, y, w, h))
+    f = put("line_%02x%02x%02x_%dx%d.png" % (tuple(color) + (w, h)), Image.new("RGBA", (w, h), tuple(color) + (255,)))
+    return image_entry(name, f, (x, y, w, h))
 
 
 # --------------------------------------------------------------------------------------------
@@ -1000,15 +1005,14 @@ class Builder:
 
     # ---- pieces on a page ------------------------------------------------------------------
     def frame(self, ch, x, y, w, h, color=FRAME, gap=None):
-        """a 1 px rectangle as four stretched edges; gap = (x0, x1) leaves the top edge open there"""
-        f = frame_file(color)
+        """a 1 px rectangle as four lines; gap = (x0, x1) leaves the top edge open there"""
         tops = [(x, x + w)] if not gap else [(x, gap[0]), (gap[1], x + w)]
         for i, (a, b) in enumerate(tops):
             if b > a:
-                ch.append(image_entry("edge", f, (a, y, b - a, 1)))
-        ch.append(image_entry("edge", f, (x, y + h - 1, w, 1)))
-        ch.append(image_entry("edge", f, (x, y, 1, h)))
-        ch.append(image_entry("edge", f, (x + w - 1, y, 1, h)))
+                ch.append(line_entry("edge", color, a, y, b - a, 1))
+        ch.append(line_entry("edge", color, x, y + h - 1, w, 1))
+        ch.append(line_entry("edge", color, x, y, 1, h))
+        ch.append(line_entry("edge", color, x + w - 1, y, 1, h))
 
     def cap(self, ch, x, y, text, px, color, anchor="l", track=0.1, o=1.0, path=None, when=None):
         """when = (choice, number of choices, handle): shown only while that parameter is at that choice"""
@@ -1115,7 +1119,7 @@ def encoder_block(b, ch, groups):
         else:
             b.frame(ch, *frame, color=color)
             b.cap(ch, tx, ty, title, 15, BLUE, "m", 0.14)
-            ch.append(image_entry("rule", frame_file(FRAME), (frame[0] + 10, TOP + 27, frame[2] - 20, 1)))
+            ch.append(line_entry("rule", FRAME, frame[0] + 10, TOP + 27, frame[2] - 20, 1))
         for i, name in enumerate(names):
             if name:
                 b.cell(ch, style, *cells[i], i, name)
@@ -1358,20 +1362,28 @@ def face_screen(b, ch, page, face):
             b.cap(ch, SX + 14, TOP + 508 + k * 20, line, 12, QUIET, "l", 0.1)
     if page.get("left") == "steps":
         # under the tempo, the pads' notes: the note last played (one tap on a pad shows what it
-        # sends), Pad 1 Note, and the two Learn buttons
+        # sends), the layout the pads play by, and how to set it: Auto, Learn 4, Learn All
         x0 = SX + 14
         b.cap(ch, x0, TOP + 124, "LAST NOTE", 12, QUIET, "l", 0.1)
         b.label(ch, params["Last Note"], (x0, TOP + 140, 150, 26), 20.0, LABEL, "left verticallyCentred", "Regular")
-        b.cap(ch, x0, TOP + 178, "PAD 1", 12, QUIET, "l", 0.1)
-        b.label(ch, params["Pad 1 Note"], (x0, TOP + 194, 150, 26), 20.0, LABEL, "left verticallyCentred", "Regular")
-        # (Pad 1 Note has more steps than host_sim lists as choices: Learn and Learn All by number)
-        on, off = chip_files("LEARN PAD 1", 128, 34, px=13)
-        b.button(ch, params["Pad 1 Note"], on, off, PAD_LEARN, PAD_STEPS, x0, TOP + 234, name="learn pad 1")
-        # Learn All: hit pads 1 to 16 in turn; the square to hit next stays lit
+        layout = b.ref(params["Pad Layout"])
+        b.cap(ch, x0, TOP + 178, "PADS", 12, QUIET, "l", 0.1)
+        # what they play by now: the layout Auto heard, Learn 4 / Learned, or Pad 1 Note
+        # (one choice is IndexedEnabling: the MPC never takes a RangedEnabling of one as valid)
+        for name, when in (("Auto Pads", "IndexedEnabling/%d" % PADS_AUTO), ("Pad Layout", "RangedEnabling/%d/%d" % (PADS_LEARN_4, PADS_LEARNED)),
+                           ("Pad 1 Note", "IndexedEnabling/0")):
+            b.label(ch, params[name], (x0, TOP + 194, 150, 26), 20.0, LABEL, "left verticallyCentred", "Regular",
+                    invalidating=["%s/%d/%s" % (when, PADS_STEPS, layout.handle)])
+        on, off = chip_files("AUTO", 128, 34, px=13)
+        b.button(ch, layout, on, off, PADS_AUTO, PADS_STEPS, x0, TOP + 234, name="auto pads")
+        # Learn 4 and Learn All: hit pads 1 to 4 (to 16) in turn; the square to hit next stays lit
+        on, off = chip_files("LEARN 4", 128, 34, px=13)
+        b.button(ch, layout, on, off, PADS_LEARN_4, PADS_STEPS, x0, TOP + 276, name="learn 4 pads")
+        # (Pad 1 Note has more steps than host_sim lists as choices: Learn All by number)
         on, off = chip_files("LEARN ALL 16", 128, 34, px=13)
-        b.button(ch, params["Pad 1 Note"], on, off, PAD_LEARN_ALL, PAD_STEPS, x0, TOP + 276, name="learn all pads")
-        # how Learn All goes, in front of the neck (the widest free place below the chin)
-        for k, line in enumerate(("LEARN ALL 16: HIT PADS 1 TO 16 IN TURN,", "THE LIT SQUARE'S PAD NEXT (ANY LAYOUT:", "CHROMATIC, A KEY, A BANK)")):
+        b.button(ch, params["Pad 1 Note"], on, off, PAD_LEARN_ALL, PAD_STEPS, x0, TOP + 318, name="learn all pads")
+        # how they go, in front of the neck (the widest free place below the chin)
+        for k, line in enumerate(("AUTO: JUST PLAY THE PADS", "LEARN 4: HIT PADS 1 TO 4 IN TURN", "LEARN ALL 16: HIT PADS 1 TO 16 IN TURN")):
             b.cap(ch, SX + 14, TOP + 508 + k * 20, line, 12, QUIET, "l", 0.1)
 
 
@@ -1500,8 +1512,8 @@ def pads_screen(b, ch, page):
     p = params["Pad"]
     for k, (x, y) in enumerate(pos):
         b.button(ch, p, on, off, k + 1, len(p.choices), x, y, momentary=True)
-    b.cap(ch, SX + 18, TOP + 516, "MPC PADS 1-16 PLAY THE BEATBOX SQUARES (PAD 1 NOTE)", 12, QUIET, "l", 0.1)
-    b.cap(ch, SX + 18, TOP + 538, "OTHER KEYS: GM DRUMS BELOW C3, HUMS FROM C3 UP", 12, QUIET, "l", 0.1)
+    b.cap(ch, SX + 18, TOP + 516, "MPC PADS 1-16 PLAY THE BEATBOX SQUARES (PAD LAYOUT)", 12, QUIET, "l", 0.1)
+    b.cap(ch, SX + 18, TOP + 538, "AUTO: EVERY NOTE IS A PAD. ELSE OTHER KEYS: GM DRUMS BELOW C3, HUMS ABOVE", 12, QUIET, "l", 0.1)
 
 
 def step_lit_png():
@@ -1769,8 +1781,11 @@ class Previewer:
                     fh = src.height // n
                     fr = int(round(self.value(handle("Data")) * (n - 1)))
                     src = src.crop((0, fr * fh, src.width, (fr + 1) * fh))
-                if src.size != (int(w), int(h)):
-                    src = src.resize((max(1, int(w)), max(1, int(h))), Image.LANCZOS)
+                    if src.size != (int(w), int(h)):
+                        src = src.resize((max(1, int(w)), max(1, int(h))), Image.LANCZOS)
+                elif src.width > int(w) or src.height > int(h):
+                    # as the MPC draws a Regular image: at its own size from the top left, clipped
+                    src = src.crop((0, 0, min(src.width, max(1, int(w))), min(src.height, max(1, int(h)))))
                 img.alpha_composite(src.convert("RGBA"), (int(x), int(y)))
             elif typ == "Knob":
                 src = IMAGES[oget(data, "filmStrip")]
@@ -1850,9 +1865,11 @@ def main():
     tui, qmaps, b = build_tui(params, units, placements)
 
     # every parameter the skin must reach is on some page (Face, the old 33-pose strip, stays unused;
-    # Pad Map 1-16 are Learn All's table, filled by the plugin, not set by hand)
+    # Pad Map 1-16 are Learn All's table, filled by the plugin, not set by hand; the MPE settings
+    # have the SDK's own MPE page, which tools/build.py adds: mpe_ui.json places its button; MPE is MPE On's
+    # older half)
     shown = set(b.referenced)
-    missing = [p.name for p in plist if p.index not in shown and p.name != "Face" and not p.name.startswith("Pad Map ")]
+    missing = [p.name for p in plist if p.index not in shown and p.name not in ("Face", "MPE") and not p.name.startswith(("Pad Map ", "MPE "))]
     if missing:
         sys.exit("make_skin: not on any page: %s" % ", ".join(missing))
 

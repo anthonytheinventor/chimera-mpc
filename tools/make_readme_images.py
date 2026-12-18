@@ -11,7 +11,7 @@ Reads   build/params.json, build/face.json   (as make_skin.py does)
 Writes  docs/images/banner.png      the head and the wordmark
         docs/images/hero.gif        the SING page singing lyrics line 1, 20 pictures a second (10 with --gpu)
         docs/images/face.png        the head's moving layers, named
-        docs/images/<page>.png      every page as a still (sing, play, vowel, speak, sounds, beatbox, kit, notes, words, body)
+        docs/images/<page>.png      every page as a still (sing, play, vowel, speak, sounds, beatbox, kit, notes, words, body, mpe)
         docs/images/sing-strips.png with --gpu: sing.png's moment with GPU Face off (the film strips)
 
 With --gpu <folder> (made by tools/live_face/readme_frames.sh) the pages that show the head, and the
@@ -43,6 +43,7 @@ from PIL import Image, ImageChops
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import make_skin as M  # noqa: E402
+import mpe_pictures  # noqa: E402
 
 G = M.G
 OUT = os.path.join(M.PROJECT, "docs", "images")
@@ -346,6 +347,8 @@ def screens(skin, eng):
     if skin.gpu:
         for name, frame in GPU_STILLS.items():
             out[name] = skin.gpu.paste(out[name], skin.gpu.frame("still", frame))
+    out["body"] = mpe_pictures.with_button(out["body"].convert("RGB"))
+    out["mpe"] = mpe_pictures.mpe_page()
     return out
 
 

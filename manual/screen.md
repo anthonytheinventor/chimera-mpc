@@ -32,6 +32,10 @@ what: In Speak, NOW shows the line just said and NEXT the line the next note say
 - A line longer than the screen's 31 characters ends in "…".
 - They show only while Mode is Speak.
 
+## mpe-button
+title: MPE button
+what: Opens the MPE page: the zone, the channels, the bend range, and the Press and Slide switches. Its lamp lights while MPE is on.
+
 ## credit
 title: The credit
 what: The voice is CHIMERA, by Jameson Hodge (MIT). The MPC port is by anthonytheinventor.
@@ -40,15 +44,20 @@ what: The voice is CHIMERA, by Jameson Hodge (MIT). The MPC port is by anthonyth
 title: LAST NOTE
 what: The note last played, by name and number. One tap on a pad shows the note it sends.
 
-## learn-pad-1
-title: LEARN PAD 1
-what: For a chromatic pad layout. Tap it, then hit pad 1: that note becomes Pad 1 Note, and pads 2 to 16 follow a semitone apart.
-- A 37 picks Classic, the classic MPC layout.
+## auto-pads
+title: AUTO
+what: Works out which pad is which from the notes the pads send, so you can just play. PADS, above it, shows the layout it hears.
+- It knows the MPC's C major (Notes), chromatic and classic layouts on every pad bank. After you change the pads, it follows within a few hits.
+
+## learn-4
+title: LEARN 4
+what: For another key or scale. Tap it, then hit pads 1 to 4 in turn. The square whose pad to hit next stays lit, and the other twelve pads follow the scale.
+- If a later pad shows that another scale starts with the same four notes, CHIMERA MPC corrects the rest.
 
 ## learn-all
 title: LEARN ALL 16
-what: For any pad layout. Tap it, then hit pads 1 to 16 in turn. The square whose pad to hit next stays lit.
-- CHIMERA MPC keeps each pad's note for its own square, so a key, a scale or another bank works too. Pad 1 Note then says Custom.
+what: For a pad layout of your own. Tap it, then hit pads 1 to 16 in turn. The square whose pad to hit next stays lit.
+- CHIMERA MPC keeps each pad's note for its own square, so any layout works. PADS then says Custom.
 - Hit a pad twice by mistake and it still counts once.
 
 ## vowel-pad

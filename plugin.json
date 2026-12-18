@@ -4,6 +4,7 @@
   "version": "1.2.0",
   "format": "vst2",
   "kind": "instrument",
+  "supportsMPE": true,
   "uid": "Am6u",
   "numInputs": 0,
   "numOutputs": 2,

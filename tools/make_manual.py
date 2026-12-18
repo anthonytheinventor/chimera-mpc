@@ -10,6 +10,7 @@ Reads   plugin.json                 the version
         build/params.json           parameters and defaults (written by the build)
         build/face.json             the head and the vocal tract, in body cm (cover and figures)
         build/preview/page_N_*.png  the ten screens (make_skin.py writes them)
+        the built skin              BODY's MPE button and the MPE page (mpe_pictures.py)
         src/CHIMERAMPC.cpp          each knob's range and unit, and the built-in programs
         tools/make_skin.py          pages, groups, geometry and palette (imported; it draws and
                                     writes nothing here)
@@ -277,15 +278,19 @@ def page_model(d, page, pi):
         if page.get("now_next") == "speak":
             add("screen", "now-next-speak", SX + 345, T + 512)
         if page.get("credit"):
+            import mpe_pictures
+            bx, by = mpe_pictures.button_spot()
+            add("screen", "mpe-button", bx + 118, by + 16)
             add("screen", "credit", SX + 345, T + 488)
         if left in ("steps", "notes"):
             add("param", "Beat", SX + 14 + 176, T + 56, "Beat name")
             add("param", "Tempo", SX + 104, T + 87, "Tempo readout")
         if left == "steps":
             add("screen", "last-note", SX + 176, T + 153)
-            add("param", "Pad 1 Note", SX + 176, T + 207, "Pad 1 readout")
-            add("screen", "learn-pad-1", SX + 14 + 142, T + 251)
-            add("screen", "learn-all", SX + 14 + 142, T + 293)
+            add("param", "Pad Layout", SX + 176, T + 207, "Pads readout")
+            add("screen", "auto-pads", SX + 14 + 142, T + 251)
+            add("screen", "learn-4", SX + 14 + 142, T + 293)
+            add("screen", "learn-all", SX + 14 + 142, T + 335)
     if right == "vowel":
         add("screen", "vowel-pad", SX + SW - 26, T + 26)
     if right == "sounds":
@@ -319,7 +324,8 @@ def load():
     d.ranges = source_ranges(cpp)
     d.params = {p["name"]: p for p in d.built["params"]}
     d.names = [p["name"] for p in d.built["params"]]
-    d.settings = [p for p in d.built["params"] if p.get("automatable", True)]
+    # (the MPE page's settings are the SDK's: the chapter Playing it has them in a table)
+    d.settings = [p for p in d.built["params"] if p.get("automatable", True) and not p["name"].startswith("MPE")]
     d.bases = []
     for p in d.settings:
         bn = base_name(p["name"])
@@ -428,6 +434,15 @@ def load():
             warn("%s is older than skins/TUI.json: rerun tools/make_skin.py" % os.path.relpath(path, PROJECT))
     if errors:
         die(errors)
+    # the SDK's MPE page, and BODY with its button (the build adds them to the skin)
+    import mpe_pictures
+    work = os.path.join(PROJECT, "build", "preview")
+    with mpe_pictures.Image.open(d.shots["BODY"]) as im:
+        body = mpe_pictures.with_button(im.convert("RGB"))
+    page = mpe_pictures.mpe_page()
+    for name, im in (("BODY", body), ("MPE", page)):
+        d.shots[name] = os.path.join(work, "manual_%s.png" % name.lower())
+        im.save(d.shots[name])
     return d
 
 
@@ -920,19 +935,20 @@ def pads_fig(d):
     W, H = 178.0, 76.0
     svg = ['<svg viewBox="0 0 %g %g" xmlns="http://www.w3.org/2000/svg">' % (W, H)]
     sx, sy, s, g = 4.0, 3.0, 17.0, 1.4
+    sent = [72 + 12 * (k // 7) + (0, 2, 4, 5, 7, 9, 11)[k % 7] for k in range(16)]   # C major from C4
     for k in range(16):
         c, r = k % 4, 3 - k // 4
         x, y = sx + c * (s + g), sy + r * (s + g)
         svg.append(rect(x, y, s, s, P.blue_dim if c == 0 else P.frame, .35, fill="#03070c"))
         svg.append(text(x + 1.6, y + 3.6, str(k + 1), 2.8, P.quiet, family="Roboto", weight=700))
-        svg.append(text(x + s / 2, y + 10.4, note_name(36 + k), 3.4, P.blue, "middle", family="Roboto", weight=700))
-        svg.append(text(x + s / 2, y + 14.4, "note %d" % (36 + k), 2.2, P.label, "middle", family="Roboto"))
+        svg.append(text(x + s / 2, y + 10.4, note_name(sent[k]), 3.4, P.blue, "middle", family="Roboto", weight=700))
+        svg.append(text(x + s / 2, y + 14.4, "note %d" % sent[k], 2.2, P.label, "middle", family="Roboto"))
     lx = 84
     rows = [("SQUARE n", "is pad n on the MPC: 1 to 4 on the bottom row, 13 to 16 on top."),
             ("Q-LINK n", "turns square n: the Q-Links sit as the pads do."),
-            ("PAD 1 NOTE", "36 (C1) to start, the MPC's Chromatic C1 layout. Pads 2 to 16 follow a semitone apart."),
-            ("CLASSIC", "the classic MPC layout: pad 1 sends 37, pad 2 36, pad 3 42, pad 4 82, and on."),
-            ("LEARN ALL 16", "any layout: learns each pad's own note, one pad at a time.")]
+            ("AUTO", "the default: works out which pad is which from the notes they send."),
+            ("LEARN 4", "another key or scale: hit pads 1 to 4, and the rest follow."),
+            ("LEARN ALL 16", "a layout of your own: learns each pad's note, one pad at a time.")]
     y = 6
     for t, s_ in rows:
         svg.append(text(lx, y, t, 2.8, P.amber, track=.35))
@@ -940,8 +956,8 @@ def pads_fig(d):
                    % (lx, y + 1, esc(s_)))
         y += 14
     svg.append('</svg>')
-    return fig("".join(svg), "The squares on BEATBOX and NOTES sit as the MPC's pads do. Each shows the note its pad sends at "
-                             "the default Pad 1 Note.")
+    return fig("".join(svg), "The squares on BEATBOX and NOTES sit as the MPC's pads do. Each shows the note its pad sends "
+                             "on a new MPC track.")
 
 
 def latency_fig(d):

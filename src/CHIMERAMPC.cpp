@@ -94,7 +94,7 @@ enum ParamIndex
     kMode,          // Sing / Play / Speak / Beatbox
     kBreathe,       // Play: breathe without a key
     kRestart,       // Sing, Speak: back to Start Syl / Start Line when the transport starts
-    kMpe,           // MPE: channels 2-16 are note channels (bend, pressure, slide per note)
+    kMpe,           // MPE: each note on a channel of its own (bend, pressure, slide); on no page: kMpeOn's older half
     kLyrics,        // Sing: lyrics slot 1..8
     kStartSyl,      // Sing: where the lyrics start, 0..1 across the slot's syllables (shown as the syllable)
     kSpeech,        // Speak: text slot 1..8 (Content/speech.txt)
@@ -148,18 +148,33 @@ enum ParamIndex
     kFace3D,                   // GPU Face's 3D head (engine/src/live3d.rs, from CHIMERA's web view), shown while GPU Face is on
     kFaceTurn,                 // the 3D head's turn (degrees from the side view; 90 faces the screen), shown while 3D is on
     kFaceTag,                  // GPU Face's tag for this instance (live_face.h tags; "-" while off): set by the plugin, shown by the skin as one pixel, never a control
-    kBendRange,                // the pitch wheel's range each way, semitones (MPE note channels keep their own 48)
+    kBendRange,                // the pitch wheel's range each way, semitones (MPE note channels have kMpeBend)
+    kPadLayout,                // Beatbox: how the pads play the squares: Pad 1 Note, Auto, Learn 4, Learned (the engine's PADS_*)
+    kAutoPads,                 // the pads' layout as Auto last heard it (engine/src/pads.rs), saved with the project: never a control
+    // the SDK's standard MPE settings (enableMpe() adds them in this order): the MPC sets the first
+    // five when the plugin goes on a track (framework/mpc_mpe.h)
+    kMpeLock,                  // MPE Parameter Lock: a preset or state leaves these five alone
+    kMpeOn,                    // MPE On: the same switch as kMpe, which older projects have (parameterChanged)
+    kMpeZone,                  // lower (main channel 1) or upper (main channel 16)
+    kMpeChannels,              // the zone's note channels, 1..15
+    kMpeBend,                  // a note's bend range each way, semitones
+    kMpePerfLock,              // MPE Perf Param Lock: as the lock above, for the next two
+    kMpePressOn,               // pressure moves the breath
+    kMpeSlideOn,               // slide (CC 74) moves Bright
     kNumParams
 };
 
 constexpr int kEngineParams = kPadNotes + 1;   // the engine reads 0..kPadNotes (engine/src/lib.rs, module p; it ignores the displays)
 constexpr int kPadBaseMax = 112;   // Pad 1 Note's choices: 0..112 a note, then Classic, then Learn (engine PAD_BASE_MAX..)
+constexpr int kPadFirst = 36;      // Pad 1 Note's default (engine PAD_NOTE_FIRST)
 constexpr int kPadLearn = kPadBaseMax + 2;
 constexpr int kPadCustom = kPadBaseMax + 3;     // each pad's own note, from Pad Map 1-16
 constexpr int kPadLearnAll = kPadBaseMax + 4;   // the next 16 Beatbox notes are pads 1 to 16
+constexpr int kByPad1Note = 0, kPadsAuto = 1, kPadsLearn4 = 2;   // Pad Layout's choices (3: Learned)
+constexpr int kAutoFirst = 72;      // Auto Pads on a new track: NOTES from C4 (engine pads::AUTO_FIRST)
 constexpr int kNoteLow = 24, kNoteHigh = 60;   // the steps' hum notes: C0..C3 as the MPC names them
 
-bool isDisplay(int i) { return i == kFaceTag || i == kVisFace || i == kVisVelum || i == kTyped || i == kHit || (i >= kVisJaw && i <= kVisSound) || i == kStepLit || i == kTyped2 || i == kLastNote || i == kNow || i == kNext; }
+bool isDisplay(int i) { return i == kAutoPads || i == kFaceTag || i == kVisFace || i == kVisVelum || i == kTyped || i == kHit || (i >= kVisJaw && i <= kVisSound) || i == kStepLit || i == kTyped2 || i == kLastNote || i == kNow || i == kNext; }
 
 // A step's hum note: the Note choice (0 "-", then kNoteLow..) <-> the engine's MIDI note (0: the hum's own)
 float stepNoteMidi(int choice) { return choice <= 0 ? 0.0f : (float)(kNoteLow + choice - 1); }
@@ -385,6 +400,26 @@ public:
             addParam(tg);
         }
         addParam(mpc::intParam("bend_range", "Bend Range", 0, 24, 2, "st"));
+        // Beatbox's pads: Auto on a new track. A project saved before there was a Pad Layout plays
+        // by its Pad 1 Note, as it did (chimeraDispatcher).
+        {
+            mpc::Param layout = mpc::choiceParam("pad_layout", "Pad Layout", {"Pad 1 Note", "Auto", "Learn 4", "Learned"}, kPadsAuto);
+            layout.automatable = false;
+            addParam(layout);
+            // Auto's layout by name, its number as the engine's: what it is, then pad 1's note
+            static const char* const kinds[4] = {"Notes ", "Chromatic ", "Classic", "Chromatic "};
+            static_assert(CM_AUTO_PADS == 4 * 128, "Auto's layouts: four kinds, each from 128 notes");
+            std::vector<std::string> layouts;
+            for (int n = 0; n < CM_AUTO_PADS; ++n)
+            {
+                const std::string note = noteName(n % 128);
+                layouts.push_back(n / 128 == 2 ? kinds[2] : kinds[n / 128] + note.substr(note.find(' ') + 1));
+            }
+            mpc::Param heard = mpc::choiceParam("auto_pads", "Auto Pads", layouts, kAutoFirst);
+            heard.automatable = false;
+            addParam(heard);
+        }
+        enableMpe();   // kMpeLock to kMpeSlideOn: last, as the SDK asks
         liveSnap_ = cm_live_snap_new();
         texts_ = cm_texts_new();
 
@@ -431,6 +466,18 @@ public:
     // may resend it), and the return to 0 only re-arms it.
     void parameterChanged(int index, float plainValue) override
     {
+        // MPE (older projects and their automation) and MPE On (the MPC, the MPE page) are one switch:
+        // either one moves the other
+        // (a load sets both: see afterState)
+        if (index == kMpe || index == kMpeOn)
+        {
+            const int other = index == kMpe ? kMpeOn : kMpe;
+            const bool on = plainValue >= 0.5f;
+            if (loadsActive_.load(std::memory_order_acquire) > 0 || getBool(other) == on) return;
+            set(other, on ? 1.0f : 0.0f);
+            mpeMoved_.store(true, std::memory_order_release);   // the helper thread tells the host
+            return;
+        }
         if (!isTap(index)) return;
         const int step = (int)std::lround(plainValue);
         const int was = tapLast_[tapSlot(index)].exchange(step, std::memory_order_acq_rel);
@@ -450,6 +497,37 @@ public:
     // process() leaves alone what follows the user's moves (the vowel pad, Beat, the slots, Learn,
     // the typing cursor) until it has been written in full, then takes the values as they are.
     void beginLoad() { loadsActive_.fetch_add(1, std::memory_order_acq_rel); }
+
+    // A state is about to be read (the dispatcher's thread, inside beginLoad): one saved before
+    // there was a Pad Layout does not name it, and its pads go by Pad 1 Note as they did. One saved
+    // before there were MPE settings plays as it did: lower zone, 15 channels, 48 semitones, with
+    // pressure and slide. A locked group stays as it is (the SDK's MPE Parameter Lock).
+    void beforeState()
+    {
+        set(kPadLayout, (float)kByPad1Note);
+        mpeLocked_ = getBool(kMpeLock);
+        const mpc::MpeSettings d;
+        if (!mpeLocked_)
+        {
+            set(kMpeZone, 0.0f);
+            set(kMpeChannels, (float)d.numChannels);
+            set(kMpeBend, (float)d.bendRange);
+        }
+        if (!getBool(kMpePerfLock))
+        {
+            set(kMpePressOn, 1.0f);
+            set(kMpeSlideOn, 1.0f);
+        }
+    }
+
+    // The state has been read (the same thread, still inside beginLoad): MPE and MPE On agree again.
+    // Every state has MPE, older ones only that; a locked MPE On was left as it was, and counts.
+    void afterState()
+    {
+        if (getBool(kMpe) == getBool(kMpeOn)) return;
+        if (mpeLocked_) set(kMpe, get(kMpeOn));
+        else set(kMpeOn, get(kMpe));
+    }
 
     // The host started (resume) or stopped (suspend, close) the plugin (the dispatcher's thread;
     // see chimeraDispatcher): the helper thread speaks to the host only while it is started. On a
@@ -604,8 +682,10 @@ public:
         int padMap[16];
         for (int i = 0; i < 16; ++i) padMap[i] = getInt(kPadMap1 + i);
         cm_pad_map(e, padMap);
+        if (!loading) cm_pad_layout(e, getInt(kPadLayout), getInt(kAutoPads));
         cm_set_hq(e, get(kHq) >= 0.5f ? 1 : 0);
         cm_bend_range(e, get(kBendRange));
+        cm_mpe(e, getInt(kMpeZone), getInt(kMpeChannels), get(kMpeBend), getBool(kMpePressOn) ? 1 : 0, getBool(kMpeSlideOn) ? 1 : 0);
         const mpc::Transport& t = ctx.transport;
         cm_transport(e, t.playing ? 1 : 0, t.tempoValid ? 1 : 0, t.bpm, t.ppqValid ? 1 : 0, t.ppqPos, ctx.numFrames);
         // with Follow Host on, Tempo is the MPC's (stopped too, when it gives one): Play Beat runs at
@@ -695,17 +775,39 @@ public:
         int learn[18] = {-1};
         cm_pad_learn(e, learn);
         learnNext_.store(learn[0], std::memory_order_relaxed);
-        if (!loading && learn[0] == 16 && getInt(kPadNotes) == kPadLearnAll)
+        // (nothing is written over a project that began to load while this block ran)
+        const bool settled = !loading && loadsActive_.load(std::memory_order_acquire) == 0 && loadsDone_.load(std::memory_order_acquire) == loadsDoneSeen_;
+        const int layout = getInt(kPadLayout);
+        if (settled && learn[0] == 16 && (layout == kPadsLearn4 || (layout == kByPad1Note && getInt(kPadNotes) == kPadLearnAll)))
         {
             for (int i = 0; i < 16; ++i) set(kPadMap1 + i, (float)learn[2 + i]);
             set(kPadNotes, (float)kPadCustom);
+            set(kPadLayout, (float)kByPad1Note);
+            padLearned_.store(true, std::memory_order_release);
+        }
+        // Learn 4 found the layout (or a note corrected it): the pads' notes go into Pad Map. Auto
+        // heard another layout: it is kept for the project.
+        int pads[3] = {0, 0, 0};
+        cm_pad_state(e, pads);
+        if (settled && pads[2] != padFitSeen_)
+        {
+            int fit[16] = {};
+            cm_pad_fit(e, fit);
+            for (int i = 0; i < 16; ++i) set(kPadMap1 + i, (float)fit[i]);
+            if (layout == kPadsLearn4) set(kPadLayout, (float)pads[0]);
+            padLearned_.store(true, std::memory_order_release);
+        }
+        padFitSeen_ = pads[2];
+        if (settled && layout == kPadsAuto && pads[1] != getInt(kAutoPads))
+        {
+            set(kAutoPads, (float)pads[1]);
             padLearned_.store(true, std::memory_order_release);
         }
         // Learn heard pad 1: its setting goes into Pad 1 Note (the helper thread tells the host)
         int notes[3] = {-1, 0, -1};
         cm_pad_notes(e, notes);
         lastNote_.store(notes[0], std::memory_order_relaxed);
-        if (!loading && notes[2] >= 0 && getInt(kPadNotes) == kPadLearn)
+        if (settled && notes[2] >= 0 && getInt(kPadNotes) == kPadLearn)
         {
             set(kPadNotes, (float)notes[2]);
             padLearned_.store(true, std::memory_order_release);
@@ -1009,7 +1111,18 @@ private:
                 lastSpeechSlot = speechSlot;
             }
             // Learn's result, at once (it is not a knob sweep)
-            if (padLearned_.exchange(false, std::memory_order_acq_rel)) report(kPadNotes);
+            if (padLearned_.exchange(false, std::memory_order_acq_rel))
+            {
+                report(kPadNotes);
+                report(kPadLayout);
+                report(kAutoPads);
+            }
+            // the MPE switch moved its other half (parameterChanged): both are shown as they are
+            if (mpeMoved_.exchange(false, std::memory_order_acq_rel))
+            {
+                report(kMpe);
+                report(kMpeOn);
+            }
             // a Learn button switched the mode to Beatbox: the mode chips show it at once
             if (modeSwitched_.exchange(false, std::memory_order_acq_rel)) report(kMode);
             // the MPC's tempo came into Tempo (Follow Host): shown once settings rest
@@ -1045,9 +1158,11 @@ private:
                 litStep = stepPad_.load(std::memory_order_relaxed);
                 stepLooks = kHitLooks;
             }
-            else if (stepLooks > 0 && --stepLooks == 0)
-                litStep = 0;
-            // Learn All: the square whose pad to hit next stays lit
+            else if (stepLooks > 1)
+                --stepLooks;
+            else
+                litStep = stepLooks = 0;   // (said at every look: one held back below comes out later)
+            // Learn All, Learn 4: the square whose pad to hit next stays lit
             const int learnNext = learnNext_.load(std::memory_order_relaxed);
             if (learnNext >= 0 && learnNext < 16) litStep = learnNext + 1;
             // (held while a setting moves: the beat's steps would report several times a second
@@ -1071,8 +1186,10 @@ private:
                 lit = hitPad_.load(std::memory_order_relaxed);
                 hitLooks = kHitLooks;
             }
-            else if (hitLooks > 0 && --hitLooks == 0)
-                lit = 0;
+            else if (hitLooks > 1)
+                --hitLooks;
+            else
+                lit = hitLooks = 0;
             // (held while a setting moves: the beat's hits come several times a second, which during a
             // knob sweep can lock up the MPC's Q-Link screen)
             if (lit != shownHit && knobLooks == 0)
@@ -1174,19 +1291,34 @@ private:
     // are kept the same, so the text on the screen is the text the voice says: turning either one
     // moves the other, and switching Type Into shows the slot that target plays. After a load
     // (reset) the values are taken as they are, so a project saves back exactly as it loaded.
-    // Tapping LEARN PAD 1 or LEARN ALL 16 (Pad 1 Note moving to Learn or Learn All) switches the
-    // mode to Beatbox: the pads only play the squares, and learn, there. A load is taken as it is.
+    // The pads' layout, as the user moves it: Pad 1 Note against Pad Layout (the later one counts).
+    // Tapping LEARN 4 or LEARN ALL 16 (Pad Layout moving to Learn 4, Pad 1 Note to Learn All) switches
+    // the mode to Beatbox: the pads only play the squares, and learn, there. A load is taken as it is.
     void followLearn()
     {
-        const int pads = getInt(kPadNotes);
-        const bool learning = pads == kPadLearn || pads == kPadLearnAll;
-        if (learnSeen_ && learning && pads != lastPadNotes_ && getInt(kMode) != 3)
+        int pads = getInt(kPadNotes), layout = getInt(kPadLayout);
+        // Pad 1 Note (and Learn All with it) speaks for the pads as soon as it is set; Auto and
+        // Learn 4, picked while it waits to learn, end that wait
+        const bool padsSet = learnSeen_ && pads != lastPadNotes_, layoutSet = learnSeen_ && layout != lastPadLayout_;
+        if (padsSet && layout != kByPad1Note)
+        {
+            set(kPadLayout, (float)(layout = kByPad1Note));
+            padLearned_.store(true, std::memory_order_release);   // the helper thread tells the host
+        }
+        else if (layoutSet && layout != kByPad1Note && (pads == kPadLearn || pads == kPadLearnAll))
+        {
+            set(kPadNotes, (float)(pads = kPadFirst));
+            padLearned_.store(true, std::memory_order_release);
+        }
+        const bool learning = (padsSet && (pads == kPadLearn || pads == kPadLearnAll)) || (layoutSet && layout == kPadsLearn4);
+        if (learning && getInt(kMode) != 3)
         {
             set(kMode, 3.0f);
             modeSwitched_.store(true, std::memory_order_release);   // the helper thread tells the host
         }
         learnSeen_ = true;
         lastPadNotes_ = pads;
+        lastPadLayout_ = layout;
     }
 
     void followSlots()
@@ -1205,7 +1337,7 @@ private:
     }
 
     // Every channel message goes to the engine as it came: notes, pitch bend, channel and key
-    // pressure, CC 74 (MPE slide) and all-notes-off (with MPE, channels 2-16 are note channels).
+    // pressure, CC 74 (MPE slide) and all-notes-off (with MPE, the zone's channels are the notes': cm_mpe).
     void handleMidi(ChimeraMpc* e, const mpc::MidiEvent& m)
     {
         if (m.size >= 2 && (m.data[0] & 0xF0) >= 0x80 && (m.data[0] & 0xF0) <= 0xE0)
@@ -1234,6 +1366,8 @@ private:
     std::atomic<int> tapLast_[4] = {};
     std::atomic<int> velumFrame_{0}, hitPad_{0}, hitCount_{0}, stepPad_{0}, stepCount_{0}, lastNote_{-1};
     std::atomic<bool> padLearned_{false};
+    std::atomic<bool> mpeMoved_{false};
+    bool mpeLocked_ = false;   // the dispatcher's thread: MPE Parameter Lock as a state load found it
     std::atomic<int> learnNext_{-1};
     std::atomic<bool> modeSwitched_{false};
     std::atomic<bool> tempoFollowed_{false};
@@ -1259,7 +1393,8 @@ private:
     bool beatSeen_ = false;
     bool slotsSeen_ = false;
     bool learnSeen_ = false;
-    int lastPadNotes_ = 0;
+    int lastPadNotes_ = 0, lastPadLayout_ = 0;
+    int padFitSeen_ = 0;   // cm_pad_state's count, as last looked at
     int lastInto_ = 0, lastTypeSlot_ = 0, lastPlaying_ = 0;
     int lastBeat_ = 0;
     float padFront_ = 0.0f, padOpen_ = 0.0f;
@@ -1282,7 +1417,10 @@ static VstIntPtr chimeraDispatcher(AEffect* e, VstInt32 opcode, VstInt32 index, 
     }
     if (p == nullptr || (opcode != effSetProgram && opcode != effSetChunk)) return mpc::detail::dispatcher(e, opcode, index, value, ptr, opt);
     p->beginLoad();
+    const bool state = opcode == effSetChunk && value >= 4 && ptr != nullptr && std::memcmp(ptr, "MPCP", 4) == 0;
+    if (state) p->beforeState();
     const VstIntPtr result = mpc::detail::dispatcher(e, opcode, index, value, ptr, opt);
+    if (state) p->afterState();
     p->endLoad();
     return result;
 }

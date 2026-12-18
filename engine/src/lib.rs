@@ -26,6 +26,7 @@ pub mod live;
 mod live_font;
 pub mod live_rich;
 pub mod live3d;
+pub mod pads;
 pub mod texts;
 mod worker;
 
@@ -85,7 +86,7 @@ pub mod p {
     pub const MODE: usize = 32; // 0 Sing, 1 Play, 2 Speak, 3 Beatbox
     pub const BREATHE: usize = 33; // 0/1: Play's held breath without a key
     pub const RESTART: usize = 34; // 0/1: lyrics and lines from their start when the transport starts
-    pub const MPE: usize = 35; // 0/1: MIDI channels 2-16 are MPE note channels
+    pub const MPE: usize = 35; // 0/1: MPE (cm_mpe says which channels are note channels)
     pub const LYRICS: usize = 36; // slot 0..7
     pub const START_SYL: usize = 37; // where the lyrics start: 0..1 across the slot's syllables
     pub const SPEECH: usize = 38; // slot 0..7
@@ -136,6 +137,40 @@ const NOW_NEXT_BYTES: usize = 2 * NOW_NEXT_TEXT + 1;
 const BEND_RANGE: f64 = 2.0;
 const BEND_RANGE_MAX: f64 = 24.0;
 const MPE_BEND_RANGE: f64 = 48.0;
+/// MPE Bend Range's most, as the MPC's.
+const MPE_BEND_RANGE_MAX: f64 = 96.0;
+
+/// How MPE is set up (the MPC's MPE settings): the zone's main channel and its note channels
+/// (0-based), a note's bend range, and whether pressure and slide move the voice. The default is
+/// what CHIMERA MPC had before there were settings: the lower zone, 15 note channels, 48 semitones.
+#[derive(Clone, Copy, PartialEq)]
+struct Mpe {
+    main: u8,
+    first: u8,
+    last: u8,
+    range: f64,
+    press: bool,
+    slide: bool,
+}
+
+impl Mpe {
+    fn new(upper: bool, channels: i32, range: f32, press: bool, slide: bool) -> Self {
+        let n = channels.clamp(1, 15) as u8;
+        let (main, first, last) = if upper { (15, 15 - n, 14) } else { (0, 1, n) };
+        let range = if range.is_finite() { (range as f64).clamp(0.0, MPE_BEND_RANGE_MAX) } else { MPE_BEND_RANGE };
+        Mpe { main, first, last, range, press, slide }
+    }
+
+    fn is_note_channel(&self, ch: usize) -> bool {
+        (self.first as usize..=self.last as usize).contains(&ch)
+    }
+}
+
+impl Default for Mpe {
+    fn default() -> Self {
+        Mpe::new(false, 15, MPE_BEND_RANGE as f32, true, true)
+    }
+}
 /// Full pressure raises the breath by this fraction of the Breath parameter; the breath's most;
 /// how far a full slide moves the brightness from where the note started; the glide of pressure
 /// and brightness to a new value (s). As CHIMERA's plugin.
@@ -176,6 +211,14 @@ pub const PAD_NOTES_CUSTOM: u8 = 115;
 /// Learn All: the next 16 notes in Beatbox are pads 1 to 16, in order (any layout: Pad Perform's
 /// scales, a bank, a hand-made map). The plugin then writes them to Pad Map and picks Custom.
 pub const PAD_NOTES_LEARN_ALL: u8 = 116;
+/// How the plugin maps the pads (its Pads parameter, cm_pad_layout): by Pad 1 Note as above; Auto
+/// (pads.rs works the layout out from the notes); Learn 4 (the next four notes are pads 1 to 4, and
+/// pads.rs finds the layout they begin; if the MPC has none, the learning goes on to pad 16); or
+/// learned from four, by Pad Map, which a later note can still correct.
+pub const PADS_BY_NOTE: i32 = 0;
+pub const PADS_AUTO: i32 = 1;
+pub const PADS_LEARN_4: i32 = 2;
+pub const PADS_FROM_4: i32 = 3;
 /// The classic MPC note map (Akai's "Classic MPC" pad note preset, the MPC 3000 / 2000 drum
 /// layout), pads A01-A16. A learned pad 1 sending note 37 picks it.
 pub const CLASSIC_PADS: [u8; 16] = [37, 36, 42, 82, 40, 38, 46, 44, 48, 47, 45, 43, 49, 55, 51, 53];
@@ -477,6 +520,12 @@ pub struct ChimeraMpc {
     /// Learn All: the pads learned so far, in order, and how many
     learn_map: [u8; STEPS],
     learn_next: usize,
+    /// How the pads are mapped (PADS_*), Auto's window, and the window the plugin last passed
+    pad_layout: i32,
+    auto: pads::Auto,
+    auto_told: u16,
+    /// Moves when Learn 4 (or a note that corrects it) has filled pad_map: the plugin saves it
+    fit_serial: i32,
     hit_serial: i32,
     /// the voice clock up to which the sequencer's hits have been looked at
     hit_clock: f64,
@@ -523,6 +572,8 @@ pub struct ChimeraMpc {
     expr_now: (f64, f64),
     /// the pad pressure the breath follows, glided toward the pressure at PRESS_GLIDE
     press_sm: f64,
+    /// MPE's zone, bend range and Press / Slide switches (cm_mpe)
+    mpe: Mpe,
     /// the MPE switch as the bend last saw it
     mpe_seen: f32,
     transport: Transport,
@@ -606,6 +657,10 @@ impl ChimeraMpc {
             pad_map: core::array::from_fn(|i| PAD_NOTE_FIRST + i as u8),
             learn_map: [0; STEPS],
             learn_next: 0,
+            pad_layout: PADS_BY_NOTE,
+            auto: pads::Auto::new(),
+            auto_told: pads::AUTO_FIRST,
+            fit_serial: 0,
             hit_serial: 0,
             hit_clock: 0.0,
             base_gain,
@@ -634,6 +689,7 @@ impl ChimeraMpc {
             last_on: None,
             expr_now: (f64::NAN, f64::NAN),
             press_sm: 0.0,
+            mpe: Mpe::default(),
             mpe_seen: f32::NAN,
             transport: Transport::default(),
             following: false,
@@ -1438,9 +1494,9 @@ impl ChimeraMpc {
     /// bend (MPE).
     fn update_bend(&mut self) {
         let mpe = self.params[p::MPE] >= 0.5;
-        let wheel = if mpe { self.bend[0] } else { self.last_bend } as f64;
+        let wheel = if mpe { self.bend[self.mpe.main as usize] } else { self.last_bend } as f64;
         let ch = self.expr_channel as usize;
-        let note = if mpe && ch != 0 { pow(2.0, (self.bend[ch] as f64 - 0.5) * 2.0 * MPE_BEND_RANGE / 12.0) } else { 1.0 };
+        let note = if mpe && self.mpe.is_note_channel(ch) { pow(2.0, (self.bend[ch] as f64 - 0.5) * 2.0 * self.mpe.range / 12.0) } else { 1.0 };
         self.engine.set_bend(self.key_bend * pow(2.0, (wheel - 0.5) * 2.0 * self.bend_range / 12.0) * note);
     }
 
@@ -1452,7 +1508,7 @@ impl ChimeraMpc {
         // Play: the sounding key's velocity, as Sing's notes take it (Breathe alone: the dial)
         let vel = if self.mode == MODE_PLAY && self.n_keys > 0 { breath_for_velocity(self.key_velocity[self.keys[self.n_keys - 1] as usize]) } else { 1.0 };
         let breath = (self.params[p::BREATH] as f64 * vel * (1.0 + PRESSURE_DEPTH * press)).min(BREATH_MAX);
-        let slide = if self.params[p::MPE] >= 0.5 { (self.slide[ch] - self.slide_origin[ch]) as f64 * SLIDE_DEPTH } else { 0.0 };
+        let slide = if self.params[p::MPE] >= 0.5 && self.mpe.slide { (self.slide[ch] - self.slide_origin[ch]) as f64 * SLIDE_DEPTH } else { 0.0 };
         (breath, (self.params[p::BRIGHT] as f64 + slide).clamp(0.0, 1.0))
     }
 
@@ -1460,7 +1516,11 @@ impl ChimeraMpc {
     fn glide_expression(&mut self, samples: usize) {
         // the pad pressure, glided (see PRESS_GLIDE)
         let ch = self.expr_channel as usize;
-        let press = self.pressure[ch].max(self.expr_note.map_or(0.0, |n| self.key_pressure[n as usize])) as f64;
+        let mut press = self.pressure[ch].max(self.expr_note.map_or(0.0, |n| self.key_pressure[n as usize])) as f64;
+        if self.params[p::MPE] >= 0.5 {
+            // the main channel's pressure is every note's; MPE Press On off: none of it counts
+            press = if self.mpe.press { press.max(self.pressure[self.mpe.main as usize] as f64) } else { 0.0 };
+        }
         if (press - self.press_sm).abs() < 1e-4 {
             self.press_sm = press;
         } else {
@@ -1540,6 +1600,69 @@ impl ChimeraMpc {
         if s == PAD_NOTES_LEARN { self.pad_learned.unwrap_or(s) } else { s }
     }
 
+    /// Learn All or Learn 4 is waiting for the next pad.
+    fn learning(&self) -> bool {
+        match self.pad_layout {
+            PADS_BY_NOTE => self.params[p::PAD_NOTES].round() as i32 == PAD_NOTES_LEARN_ALL as i32,
+            l => l == PADS_LEARN_4,
+        }
+    }
+
+    /// Learn All, Learn 4: this note is the next pad's (a pad struck twice by mistake does not skip
+    /// a square: the same note again replays the last one learned). Learn 4 ends at the fourth when
+    /// the MPC has a layout that begins with the four.
+    fn learn_pad(&mut self, note: u8) -> Option<usize> {
+        let i = self.learn_next;
+        if i > 0 && self.learn_map[i - 1] == note {
+            return Some(i - 1);
+        }
+        if i >= STEPS {
+            return None;
+        }
+        self.learn_map[i] = note;
+        self.learn_next = i + 1;
+        if self.pad_layout == PADS_LEARN_4 && i == 3 {
+            self.fit_pads(None);
+        }
+        Some(i)
+    }
+
+    /// Pad Map from its first four pads (Learn 4's while it learns), with `note` on one of the rest.
+    fn fit_pads(&mut self, note: Option<u8>) {
+        let four = if self.pad_layout == PADS_LEARN_4 { &self.learn_map } else { &self.pad_map };
+        if let Some(map) = pads::fit(&four[..4], note) {
+            self.pad_map = map;
+            self.pad_layout = PADS_FROM_4;
+            self.fit_serial = self.fit_serial.wrapping_add(1);
+        }
+    }
+
+    /// The square a note plays in Beatbox, if it is a pad's.
+    fn square_for(&mut self, note: u8) -> Option<usize> {
+        if self.learning() {
+            return self.learn_pad(note);
+        }
+        match self.pad_layout {
+            PADS_AUTO => self.auto.square(note),
+            PADS_FROM_4 => {
+                if pad_square_in(note, &self.pad_map).is_none() {
+                    // not on a pad of the layout found: one that also begins with the four may have it
+                    self.fit_pads(Some(note));
+                }
+                pad_square_in(note, &self.pad_map)
+            }
+            _ => {
+                let mut pads = self.pad_notes();
+                if pads == PAD_NOTES_LEARN {
+                    // Learn: this note is pad 1's, and plays square 1
+                    pads = learned_pad_notes(note);
+                    self.pad_learned = Some(pads);
+                }
+                if pads == PAD_NOTES_CUSTOM { pad_square_in(note, &self.pad_map) } else { pad_square(note, pads) }
+            }
+        }
+    }
+
     fn note_on(&mut self, note: u8, velocity: u8) {
         self.apply_params();
         self.last_note = note as i32;
@@ -1565,30 +1688,7 @@ impl ChimeraMpc {
             }
             MODE_BEATBOX => {
                 let accent = (velocity as f64 / 100.0).clamp(0.4, 1.25);
-                let mut pads = self.pad_notes();
-                if pads == PAD_NOTES_LEARN {
-                    // Learn: this note is pad 1's, and plays square 1
-                    pads = learned_pad_notes(note);
-                    self.pad_learned = Some(pads);
-                }
-                // Learn All: this note is the next pad's (a pad struck twice by mistake does not
-                // skip a square: the same note again replays the last one learned)
-                let mut square = None;
-                if pads == PAD_NOTES_LEARN_ALL {
-                    let i = self.learn_next;
-                    if i > 0 && self.learn_map[i - 1] == note {
-                        square = Some(i - 1);
-                    } else if i < STEPS {
-                        self.learn_map[i] = note;
-                        self.learn_next = i + 1;
-                        square = Some(i);
-                    }
-                } else if pads == PAD_NOTES_CUSTOM {
-                    square = pad_square_in(note, &self.pad_map);
-                } else {
-                    square = pad_square(note, pads);
-                }
-                if let Some(i) = square {
+                if let Some(i) = self.square_for(note) {
                     // a pad: its square lights, and plays the sound in it (a rest stays silent)
                     self.show_step(i);
                     if let Some(s) = self.beat_step(i) {
@@ -2292,13 +2392,28 @@ pub extern "C" fn cm_all_notes_off(h: *mut ChimeraMpc) {
 }
 
 /// The wheel's bend range each way, 0..24 semitones (the plugin's Bend Range; 2 until it is set).
-/// Once a block. MPE note channels keep their own ±48.
+/// Once a block. MPE note channels have their own (cm_mpe).
 #[unsafe(no_mangle)]
 pub extern "C" fn cm_bend_range(h: *mut ChimeraMpc, semitones: f32) {
     let r = if semitones.is_finite() { (semitones as f64).clamp(0.0, BEND_RANGE_MAX) } else { BEND_RANGE };
     guarded(h, |e| {
         if e.bend_range != r {
             e.bend_range = r;
+            e.update_bend();
+        }
+    });
+}
+
+/// How MPE is set up, while the MPE parameter is on: the zone (0 lower: main channel 1, note channels
+/// from 2 up; 1 upper: main channel 16, note channels from 15 down), its note channels (1..15), a
+/// note's bend range each way (0..96 semitones), and whether pressure and slide move the voice
+/// (0/1). Once a block. Until it is set: lower, 15, 48, 1, 1.
+#[unsafe(no_mangle)]
+pub extern "C" fn cm_mpe(h: *mut ChimeraMpc, zone: i32, channels: i32, bend_range: f32, press: i32, slide: i32) {
+    let mpe = Mpe::new(zone == 1, channels, bend_range, press != 0, slide != 0);
+    guarded(h, |e| {
+        if e.mpe != mpe {
+            e.mpe = mpe;
             e.update_bend();
         }
     });
@@ -2510,7 +2625,58 @@ pub extern "C" fn cm_pad_map(h: *mut ChimeraMpc, map: *const i32) {
     });
 }
 
-/// Learn All's progress into `out` (18 values): `out[0]` the next pad to hit (0..15) while
+/// How the pads are mapped (PADS_*) and Auto's window (the plugin's Pads and Auto Layout). Once a
+/// block. A window the plugin did not get from here (a project's) is taken as it is.
+#[unsafe(no_mangle)]
+pub extern "C" fn cm_pad_layout(h: *mut ChimeraMpc, layout: i32, window: i32) {
+    guarded(h, |e| {
+        let layout = layout.clamp(PADS_BY_NOTE, PADS_FROM_4);
+        if layout != e.pad_layout {
+            e.pad_layout = layout;
+            e.pad_learned = None;
+            e.learn_next = 0;
+        }
+        let window = window.clamp(0, pads::AUTO_MAX as i32) as u16;
+        if window != e.auto_told && window != e.auto.id() {
+            e.auto.set(window);
+        }
+        e.auto_told = window;
+    });
+}
+
+/// What the notes have said about the pads, into `out` (3 values): `out[0]` the mapping now
+/// (PADS_*: Learn 4 ends by itself), `out[1]` Auto's window, `out[2]` a count that moves when Learn 4,
+/// or a note that corrected it, filled the pads' notes (cm_pad_fit). Cheap; once a block.
+#[unsafe(no_mangle)]
+pub extern "C" fn cm_pad_state(h: *const ChimeraMpc, out: *mut i32) {
+    // SAFETY: the plugin's handle (the audio thread's own), or null
+    let Some(e) = (unsafe { h.as_ref() }) else { return };
+    if out.is_null() {
+        return;
+    }
+    // SAFETY: the caller gives room for 3 values
+    unsafe {
+        *out = e.pad_layout;
+        *out.add(1) = e.auto.id() as i32;
+        *out.add(2) = e.fit_serial;
+    }
+}
+
+/// The pads' notes as Learn 4 filled them, into `out` (16 values), for Pad Map.
+#[unsafe(no_mangle)]
+pub extern "C" fn cm_pad_fit(h: *const ChimeraMpc, out: *mut i32) {
+    // SAFETY: the plugin's handle (the audio thread's own), or null
+    let Some(e) = (unsafe { h.as_ref() }) else { return };
+    if out.is_null() {
+        return;
+    }
+    for (i, &n) in e.pad_map.iter().enumerate() {
+        // SAFETY: the caller gives room for 16 values
+        unsafe { *out.add(i) = n as i32 };
+    }
+}
+
+/// Learn All's (and Learn 4's) progress into `out` (18 values): `out[0]` the next pad to hit (0..15) while
 /// learning, 16 when all are learned, -1 when not learning; `out[1]` unused (0); `out[2..18]`
 /// the notes learned so far.
 #[unsafe(no_mangle)]
@@ -2519,7 +2685,7 @@ pub extern "C" fn cm_pad_learn(h: *mut ChimeraMpc, out: *mut i32) {
         return;
     }
     guarded(h, |e| {
-        let learning = e.params[p::PAD_NOTES].round() as i32 == PAD_NOTES_LEARN_ALL as i32;
+        let learning = e.learning();
         // SAFETY: the caller gives room for 18 values
         unsafe {
             *out = if learning { e.learn_next as i32 } else { -1 };

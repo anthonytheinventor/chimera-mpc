@@ -110,11 +110,25 @@ void cm_text_cursor(ChimeraMpc* engine, int from_end);
 void cm_pad_map(ChimeraMpc* engine, const int* map16);
 // The pitch wheel's range each way, 0..24 semitones (2 until it is set). The audio thread, once a block.
 void cm_bend_range(ChimeraMpc* engine, float semitones);
+// How MPE is set up, while the MPE parameter is on: zone (0 lower, main channel 1; 1 upper, main channel
+// 16), its note channels (1..15), a note's bend range each way (0..96 semitones), and whether pressure
+// and slide move the voice (0 / 1). Lower, 15, 48, 1, 1 until it is set. The audio thread, once a block.
+void cm_mpe(ChimeraMpc* engine, int zone, int channels, float bend_range, int press, int slide);
 // HQ: 1 for the voices at plain 2x with fix C (built by the engine's thread; they take over when ready). Once a block.
 void cm_set_hq(ChimeraMpc* engine, int on);
 // 1 when the voices are at the quality cm_set_hq asks for.
 int cm_hq_ready(const ChimeraMpc* engine);
-// Learn All's progress: out[0] the next pad to hit (0..15), 16 when done, -1 when not learning;
+// How the pads play the squares (the plugin's Pad Layout: 0 Pad 1 Note, 1 Auto, 2 Learn 4, 3 Learned)
+// and Auto's layout as the project has it (0..CM_AUTO_PADS-1). The audio thread, once a block, after
+// cm_pad_map.
+#define CM_AUTO_PADS 512
+void cm_pad_layout(ChimeraMpc* engine, int layout, int auto_pads);
+// What the notes have said: out[0] the layout now (Learn 4 becomes Learned by itself), out[1] Auto's
+// layout, out[2] a count that moves when Learn 4, or a note that corrected it, filled the pads' notes:
+// cm_pad_fit gives those (16 values, for Pad Map). The audio thread.
+void cm_pad_state(const ChimeraMpc* engine, int* out3);
+void cm_pad_fit(const ChimeraMpc* engine, int* out16);
+// Learn All's (and Learn 4's) progress: out[0] the next pad to hit (0..15), 16 when done, -1 when not learning;
 // out[2..18] the notes learned. The audio thread.
 void cm_pad_learn(ChimeraMpc* engine, int* out18);
 int cm_failed(const ChimeraMpc* engine);

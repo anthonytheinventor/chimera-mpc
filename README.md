@@ -146,18 +146,21 @@ A 16-step pattern of beatbox sounds, every one of them made by the mouth.
   lights up. The beat lights its squares as it plays them.
 - The squares are laid out as the MPC's pads, 1-4 on the bottom row and 13-16 on top, and Q-Link n turns
   square n.
-- **Pad 1 Note** (top right of BEATBOX, and a knob on KIT) is the note pad 1 sends; pads 2-16 follow a
-  semitone apart. It starts at 36 (C1), the MPC's Chromatic C1 layout. **Classic** is the classic MPC
-  layout (pad 1 sends 37, pad 2 36, pad 3 42, pad 4 82, and on).
-- If the pads light the wrong squares, tap **LEARN ALL 16**, then hit pads 1 to 16 in turn: the square
-  whose pad to hit next stays lit. Each pad's note is kept for its own square, so any layout works
-  (chromatic, a key or scale, another bank), and Pad 1 Note then says **Custom**. A pad hit twice by
-  mistake doesn't skip a square.
-- For a chromatic layout, **LEARN PAD 1** is quicker: tap it, then pad 1. That note becomes Pad 1 Note
-  (37 picks Classic), and pads 2-16 follow a semitone apart.
+- **AUTO** works out which pad is which from the notes the pads send, so you can just play. It knows the
+  MPC's C major (Notes), chromatic and classic layouts on every pad bank, and the BEATBOX page shows the one
+  it hears. After you change the pads' layout or bank, it follows within a few hits. The project keeps it.
+- For another key or scale, tap **LEARN 4**, then hit pads 1 to 4 in turn. Those four name the MPC's scale,
+  and CHIMERA MPC fills in the other twelve pads. If no scale of the MPC's starts that way, keep going to
+  pad 16.
+- For a pad layout of your own, tap **LEARN ALL 16**, then hit pads 1 to 16 in turn. With both, the square
+  whose pad to hit next stays lit, and a pad hit twice by mistake doesn't skip a square.
+- **Pad 1 Note** (a knob on KIT) sets the layout by hand: the note pad 1 sends, with pads 2-16 a semitone
+  apart, or **Classic**. Turning it takes over from AUTO; **Pad Layout**, the knob above it, shows which
+  one counts.
 - **LAST NOTE** shows the note last played, so one tap on a pad shows the note it sends.
-- Other keys below C3 hit drum sounds (General MIDI's drum map), and keys from C3 up hum two octaves
-  lower; the pads' 16 notes play their squares first. **Pad** hits a sound without a key.
+- With AUTO on, every note is a pad. With the other layouts, the keys that aren't pads play too: below C3
+  they hit drum sounds (General MIDI's drum map), and from C3 up they hum two octaves lower. **Pad** hits a
+  sound without a key.
 - **Mic FX** is CHIMERA's close-mic sound.
 
 <p align="center">
@@ -272,11 +275,12 @@ show it, the switch goes off and the film strips come back. It is off by default
 | **VOWEL**<br><sub>press PLAY again</sub> | **VOWEL** Front · Open · Soft Palate · Rounding<br>**TONGUE** Tongue Fwd · Tongue Up · Tip Fwd · Tip Up<br>**MORE** Tongue Root · Tip Curl · Glide · Vib Rate<br>**VOICE** Pitch · Breath · Pressed · Bright | the vowel chart: drag to set Front and Open |
 | **SPEAK** | **SPEAK** Speech Rate · Start Line · Text Slot · IPA<br>**VOICE** Breath · Pressed · Bright · Glide<br>**TONE** Breathy · Rough · Fry · Ring<br>**SHAPE** Jaw · Lips Open · Larynx · Soft Palate | the vocal tract, with NOW and NEXT (the lines) |
 | **SOUNDS**<br><sub>press SPEAK again</sub> | as SPEAK | the consonant buttons (tap one to say it) and the vowel around it |
-| **BEATBOX** | the 16 steps, laid out as the MPC's pads | the vocal tract, the beat's name (tap it to change the beat) and tempo, the last note, Pad 1 Note, LEARN PAD 1 and LEARN ALL 16 |
-| **KIT**<br><sub>press BEATBOX again</sub> | **BEAT** Beat · Tempo · Swing · Mic FX<br>**HUM VOICE** Breath · Pressed · Bright · Glide<br>**TRANSPORT** Follow Host · Play Beat · Gain · Pad 1 Note | the ten pads |
+| **BEATBOX** | the 16 steps, laid out as the MPC's pads | the vocal tract, the beat's name (tap it to change the beat) and tempo, the last note, the pads' layout, AUTO, LEARN 4 and LEARN ALL 16 |
+| **KIT**<br><sub>press BEATBOX again</sub> | **BEAT** Beat · Tempo · Swing · Mic FX<br>**HUM VOICE** Breath · Pressed · Bright · Glide<br>**TRANSPORT** Follow Host · Play Beat · Gain<br>**PADS** Pad Layout · Pad 1 Note | the ten pads |
 | **NOTES**<br><sub>press BEATBOX a third time</sub> | each square's Note and an Accent button, laid out as the MPC's pads | the vocal tract, the beat's name and tempo |
 | **WORDS**<br><sub>function key 5</sub> | one row: Type Into · Type Slot · Speech Rate · Start Line | the text being typed, with a full-width keyboard below |
-| **BODY**<br><sub>function key 6</sub> | **BODY** Body · Female · Child · Gain<br>**SETUP** MPE · Restart · Whisper · Breathe<br>**SCREEN** GPU Face · 3D · Turn<br>**WHEEL** Bend Range | the vocal tract and the credit; the body chips are in the top bar |
+| **BODY**<br><sub>function key 6</sub> | **BODY** Body · Female · Child · Gain<br>**SETUP** the **MPE** button · Restart · Whisper · Breathe<br>**SCREEN** GPU Face · 3D · Turn<br>**WHEEL** Bend Range | the vocal tract and the credit; the body chips are in the top bar |
+| **MPE**<br><sub>press BODY again, or tap its MPE button</sub> | **MIDI Settings** MPE On · Param Lock · Zone · Channels · Bend Range<br>**MPE Performance** Press · Slide · Param Lock | the MPC's standard MPE settings |
 
 ## Bodies and presets
 
@@ -312,7 +316,11 @@ the plugin's preset menu).
 | **Velocity** | In Play and Sing, sets the breath: soft keys breathe gently, hard ones push harder and brighter. |
 | **Pitch wheel** | Bends up to **Bend Range** each way: 0 to 24 semitones, 2 by default (BODY page). |
 | **Aftertouch** | Channel or key pressure breathes harder. |
-| **MPE** | With **MPE** on, MIDI channels 2 to 16 carry one note each: its own bend (±48 semitones), pressure, and slide (CC 74), which moves the brightness. |
+| **MPE** | With **MPE On** on the MPE page, each note has its own bend, pressure, and slide (CC 74), which moves the brightness. MPC software with MPE support for plugins sets it to match the track when you add CHIMERA MPC; the MPE page sets the zone, the channels and the bend range by hand. |
+
+<p align="center">
+  <img src="docs/images/mpe.png" alt="MPE page, with MPE on" width="860">
+</p>
 
 ### On the beat
 
@@ -348,10 +356,9 @@ holds back what it plays and reports no latency.
    `VST2 Plugins` on a drive. An SD card works.
 2. The MPC needs **MPC OS 3.10.1 or later**, with **Preferences > Enhancements (Beta) > Enable
    Enhancements** and **External Plugin Support** turned on.
-3. Load CHIMERA MPC as the plugin on a track. For the pads in Beatbox, open the track's Pad Perform
-   (Shift + 16 Level on an MPC One or Live), set Type to Custom and pick the Chromatic C1 preset, on pad
-   bank A. Or keep the track's pads as they are: tap **LEARN ALL 16** on the BEATBOX page and hit pads 1
-   to 16 in turn.
+3. Load CHIMERA MPC as the plugin on a track. In Beatbox, hit the MPC's pads: each plays the square with
+   its number. If you use another key or scale in Pad Perform, tap **LEARN 4** on the BEATBOX page and hit
+   pads 1 to 4 in turn.
 
 ### Tested on
 
@@ -476,6 +483,7 @@ It needs `rustup +nightly component add llvm-tools` and, in WSL, `gcc-arm-linux-
 | `engine/` | CHIMERA's engine behind that interface (a Rust static library). |
 | `engine/src/worker.rs` | The engine's own thread: dictionary, lyrics, spoken lines, blended voices. |
 | `engine/src/close_mic.rs` | CHIMERA's close-mic sound. |
+| `engine/src/pads.rs` | Beatbox's pads: works out from the notes which square each pad plays (AUTO, LEARN 4). |
 | `engine/src/face.rs` | Picks the face's frames each block (read-only parameters Jaw Pos, Tongue Pos, Lips Pos, Lower Lip, Larynx Pos, Sound Lvl and Velum Pos). |
 | `engine/examples/fit_face.rs` | Renders speech, singing, consonants, beats, the vowel pad and the Play knobs, clusters the tongue outlines it sees and writes `engine/src/face_tables.rs` (the tongue frames and the map the engine picks them with). Run it again after changing the engine's articulation. |
 | `engine/tests/api.rs` | The engine through its C interface. |

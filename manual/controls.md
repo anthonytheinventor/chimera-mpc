@@ -194,13 +194,9 @@ what: With Restart on, Sing and Speak go back to Start Syl and Start Line each t
 
 ## Bend Range
 what: How far the pitch wheel bends the voice, up and down, in semitones.
-- MPE note channels keep their own ±48 semitones. At 0 the wheel does nothing.
+- With MPE on, each note's own bend has its own range: Bend Range on the MPE page. At 0 the wheel does nothing.
 range: 0 to 24 semitones
 try: 2 for natural bends, 12 for octave dives.
-
-## MPE
-what: With MPE on, MIDI channels 2 to 16 each carry one note with its own expression, as an MPE controller sends them: its own pitch bend (up to ±48 semitones), its own pressure, and its own slide (CC 74), which moves Bright.
-- Leave it off for the MPC's pads and keyboards.
 
 ## Lyrics
 what: Picks one of the eight lyrics slots that Sing sings.
@@ -303,11 +299,19 @@ what: Where the keyboard types. Tap the text box on the WORDS page and turn the 
 - Picking another slot puts it back at the end.
 range: The end of the slot, back to its first character (up to 4096)
 
+## Pad Layout
+what: How the MPC's pads find their squares on the BEATBOX page.
+- **Auto** works it out from the notes the pads send. Every note is a pad.
+- **Learn 4** takes the next four notes as pads 1 to 4 and fills in the scale they start. It then says **Learned**.
+- **Pad 1 Note** goes by the Pad 1 Note knob, and so does LEARN ALL 16.
+range: Pad 1 Note, Auto, Learn 4, Learned
+note: A project saved with an earlier version keeps the pads it had. Tap **AUTO** on the BEATBOX page to switch it.
+
 ## Pad 1 Note
-what: The note the MPC's pad 1 sends. Pads 2 to 16 follow a semitone apart, and each plays the square with its number.
+what: The note the MPC's pad 1 sends, when you set the pads by hand. Pads 2 to 16 follow a semitone apart, and each plays the square with its number. Turning it takes over from Auto.
 - **Classic** is the classic MPC layout: pad 1 sends 37, pad 2 36, pad 3 42, pad 4 82, and on.
-- **LEARN PAD 1** on the BEATBOX page: tap it, then pad 1. That note becomes Pad 1 Note (37 picks Classic).
-- **LEARN ALL 16**: tap it, then hit pads 1 to 16 in turn. CHIMERA MPC keeps each pad's note for its own square, so any layout works, and Pad 1 Note then says **Custom**.
+- **Learn** takes the next note you play as pad 1's (37 picks Classic).
+- **Learn All** is the LEARN ALL 16 button: hit pads 1 to 16 in turn. CHIMERA MPC keeps each pad's note for its own square, and Pad 1 Note then says **Custom**.
 range: Notes 0 (C−2) to 112 (E7), Classic, Learn, Custom, Learn All
 note: The MPC names notes with C3 at 60, so 36 is C1, the first pad of its Chromatic C1 layout.
 
