@@ -1207,7 +1207,7 @@ private:
         info.name         = "CHIMERA MPC";
         info.vendor       = "anthonytheinventor";   // must match plugin.json "manufacturer"
         info.uniqueId     = MPC_FOURCC(kUid[0], kUid[1], kUid[2], kUid[3]);   // must match plugin.json "uid"
-        info.version      = 1200;
+        info.version      = 1300;
         info.isInstrument = true;
         info.numInputs    = 0;
         info.numOutputs   = 2;
